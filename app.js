@@ -15,7 +15,7 @@ const CONFIG = {
   },
 
   // 2. Google Apps Script (GAS) Web App 部署網址（負責 2FA 寄信與 Word 附件寄送）
-  GAS_WEB_APP_URL: "https://script.google.com/macros/s/YOUR_GAS_DEPLOYMENT_ID/exec",
+  GAS_WEB_APP_URL: "https://script.google.com/macros/s/AKfycbyDUACylCcrm7ekrI9VSO04vxO5Qm1W4zN70ySv5uslhTRF85E_OM5Uas5eZmYZdmA/exec",
 
   // 3. 內部員工信箱網域限制
   COMPANY_EMAIL_DOMAIN: "@taoyuan-airport.com",
