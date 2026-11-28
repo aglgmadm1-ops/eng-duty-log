@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>桃園國際機場公司工程處值班日誌填報系統</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- docx.js 瀏覽器端產出 Word 文件 -->
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+  <!-- FileSaver.js 下載檔案 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- 全域載入遮罩 -->
+  <div id="global-loader" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-center text-white">
+    <div class="animate-spin rounded-full h-12 w-12 border-4 border-sky-400 border-t-transparent mb-3"></div>
+    <p id="loader-text" class="text-sm font-medium tracking-wider">系統處理中，請稍候...</p>
+  </div>
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-3">
+        <div class="bg-sky-600 p-2 rounded-lg">
+          <i class="fa-solid fa-plane-departure text-lg"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-wide">桃園國際機場公司工程處</h1>
+          <p class="text-xs text-slate-300">值班日誌數位填報與管理系統</p>
+        </div>
+      </div>
+
+      <!-- 登入後使用者狀態列 -->
+      <div id="nav-user-panel" class="hidden items-center gap-2 sm:gap-3 text-xs sm:text-sm">
+        <span id="nav-user-badge" class="bg-slate-800 border border-slate-700 px-3 py-1 rounded-full text-sky-300"></span>
+        <button id="btn-nav-log" onclick="switchMainTab('log')" class="nav-tab-btn px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 font-medium transition">
+          <i class="fa-solid fa-clipboard-list mr-1"></i>值班日誌
+        </button>
+        <button id="btn-nav-supervisor" onclick="switchMainTab('supervisor')" class="nav-tab-btn px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium transition">
+          <i class="fa-solid fa-hard-hat mr-1"></i>監造回報
+        </button>
+        <button id="btn-nav-history" onclick="switchMainTab('history')" class="nav-tab-btn px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium transition">
+          <i class="fa-solid fa-calendar-days mr-1"></i>歷史月曆
+        </button>
+        <button id="btn-nav-admin" onclick="switchMainTab('admin')" class="nav-tab-btn hidden px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 font-medium transition">
+          <i class="fa-solid fa-user-shield mr-1"></i>管理後台
+        </button>
+        <button onclick="handleLogout()" class="px-3 py-1.5 rounded bg-rose-600/90 hover:bg-rose-600 font-medium transition">
+          <i class="fa-solid fa-right-from-bracket"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主要內容區 -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-6">
+
+    <!-- ==================== [區塊 A] 登入與註冊畫面 ==================== -->
+    <section id="view-auth" class="max-w-md mx-auto bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden mt-6">
+      <div class="flex border-b border-slate-200">
+        <button id="tab-login" onclick="toggleAuthMode('login')" class="flex-1 py-3 font-bold text-sky-600 border-b-2 border-sky-600 bg-sky-50/50">帳號登入</button>
+        <button id="tab-register" onclick="toggleAuthMode('register')" class="flex-1 py-3 font-bold text-slate-500 hover:text-slate-700">申請註冊</button>
+      </div>
+
+      <!-- 登入表單 -->
+      <form id="form-login" onsubmit="handleLogin(event)" class="p-6 space-y-4">
+        <div>
+          <label class="block text-sm font-semibold mb-1">電子信箱（帳號）</label>
+          <input type="email" id="login-email" required placeholder="name@taoyuan-airport.com" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">密碼</label>
+          <input type="password" id="login-password" required placeholder="請輸入密碼" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg shadow transition">
+          登入並寄送 4 位數驗證碼
+        </button>
+      </form>
+
+      <!-- 註冊表單 -->
+      <form id="form-register" onsubmit="handleRegister(event)" class="p-6 space-y-4 hidden">
+        <div>
+          <label class="block text-sm font-semibold mb-1">申請身分別 <span class="text-rose-500">*</span></label>
+          <select id="reg-role" onchange="handleRoleChange()" class="w-full px-3 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-sky-500 outline-none">
+            <option value="staff">工程處人員（限 @taoyuan-airport.com）</option>
+            <option value="supervisor">監造單位（土木3號 / 動力10號，可使用外部信箱）</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">電子信箱（登入帳號） <span class="text-rose-500">*</span></label>
+          <input type="email" id="reg-email" required placeholder="name@taoyuan-airport.com" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+          <p id="reg-email-hint" class="text-xs text-slate-500 mt-1">工程處同仁請務必使用公司信箱註冊。</p>
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">科別 / 監造單位名稱 <span class="text-rose-500">*</span></label>
+          <input type="text" id="reg-dept" required placeholder="例：工程處燈光科 或 動力10號監造" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">真實姓名 <span class="text-rose-500">*</span></label>
+          <input type="text" id="reg-name" required placeholder="請輸入姓名" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">設定密碼 <span class="text-rose-500">*</span></label>
+          <input type="password" id="reg-password" required placeholder="至少8碼，須含大小寫英文及數字" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow transition">
+          送出註冊申請
+        </button>
+      </form>
+    </section>
+
+    <!-- ==================== [區塊 B] 2FA 雙因子驗證畫面 ==================== -->
+    <section id="view-2fa" class="max-w-md mx-auto bg-white rounded-xl shadow-lg border border-slate-200 p-6 mt-6 hidden">
+      <div class="text-center mb-4">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-sky-100 text-sky-600 mb-2">
+          <i class="fa-solid fa-shield-halved text-xl"></i>
+        </div>
+        <h2 class="text-lg font-bold">雙因子安全驗證（2FA）</h2>
+        <p class="text-xs text-slate-500 mt-1">系統已寄送 4 位數一次性驗證碼至：<br><span id="otp-target-email" class="font-bold text-slate-700"></span></p>
+      </div>
+      <form onsubmit="handleVerifyOTP(event)" class="space-y-4">
+        <input type="text" id="otp-input" maxlength="4" pattern="\d{4}" required placeholder="請輸入 4 位數驗證碼" class="w-full text-center text-2xl tracking-[0.5em] font-mono py-3 border-2 rounded-lg focus:border-sky-500 outline-none" />
+        <button type="submit" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg">驗證並進入系統</button>
+        <div class="flex justify-between text-xs text-slate-500 pt-2">
+          <button type="button" onclick="resendOTP()" class="text-sky-600 hover:underline">重新寄送驗證碼</button>
+          <button type="button" onclick="handleLogout()" class="text-rose-500 hover:underline">取消並登出</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ==================== [區塊 C] 班別選擇與狀態列 (工程處人員) ==================== -->
+    <section id="shift-selector-bar" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 mb-6">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">值班日期</label>
+            <input type="date" id="select-shift-date" class="px-3 py-1.5 border rounded-lg text-sm font-medium" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 mb-1">值班班別</label>
+            <select id="select-shift-type" class="px-3 py-1.5 border rounded-lg text-sm font-medium bg-white">
+              <option value="日班">日班 (08:30~20:30)</option>
+              <option value="夜班">夜班 (20:30~08:30)</option>
+            </select>
+          </div>
+          <div class="self-end flex gap-2">
+            <button onclick="enterEditShiftMode()" class="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold rounded-lg shadow-sm transition">
+              <i class="fa-solid fa-pen-to-square mr-1"></i>進入填報 / 載入班別
+            </button>
+            <button onclick="viewCurrentReadonly()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-sm font-medium rounded-lg transition">
+              唯讀檢視當班
+            </button>
+          </div>
+        </div>
+
+        <!-- 狀態提示與匯出動作 -->
+        <div class="flex flex-wrap items-center gap-2 border-t lg:border-t-0 pt-3 lg:pt-0">
+          <span id="mode-indicator" class="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+            目前模式：唯讀瀏覽（請選擇日期與班別以開啟編輯）
+          </span>
+          <button onclick="exportSingleWord('download')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg transition">
+            <i class="fa-solid fa-file-word mr-1"></i>匯出 Word
+          </button>
+          <button onclick="exportSingleWord('email')" class="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg transition">
+            <i class="fa-solid fa-envelope mr-1"></i>寄至信箱
+          </button>
+        </div>
+      </div>
+
+      <!-- A4 雙面列印版面容量預估條 -->
+      <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+        <span class="text-slate-500"><i class="fa-solid fa-print mr-1"></i>A4 雙面列印（2頁內）版面容量預估：</span>
+        <div class="flex items-center gap-2 w-1/2 max-w-xs">
+          <div class="flex-1 bg-slate-200 h-2 rounded-full overflow-hidden">
+            <div id="page-capacity-bar" class="bg-emerald-500 h-full transition-all duration-300" style="width: 45%"></div>
+          </div>
+          <span id="page-capacity-text" class="font-mono font-bold text-emerald-700">約 1.4 頁（安全）</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== [區塊 D] 值班日誌主填報畫面 ==================== -->
+    <section id="view-log-editor" class="hidden space-y-6">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-4 mb-6">
+          <h2 id="log-document-title" class="text-lg sm:text-xl font-extrabold text-slate-900">
+            桃園國際機場公司工程處值班日誌
+          </h2>
+          <button id="btn-save-log" onclick="saveDutyLog()" class="hidden px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow transition">
+            <i class="fa-solid fa-floppy-disk mr-1"></i>儲存本班日誌
+          </button>
+        </div>
+
+        <!-- 區塊 1：接班例行檢核 -->
+        <div class="mb-8">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-800 text-white px-4 py-2 rounded-t-lg">
+            <h3 class="font-bold text-sm sm:text-base"><i class="fa-solid fa-list-check mr-2"></i>一、接班例行檢核</h3>
+            <button type="button" onclick="loadPreviousShiftData()" class="edit-only-btn hidden text-xs bg-sky-600 hover:bg-sky-500 px-2.5 py-1 rounded">
+              <i class="fa-solid fa-rotate-left mr-1"></i>重新帶入前一班資料
+            </button>
+          </div>
+          <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-3 bg-slate-50/50">
+            <!-- 6 項固定檢核 -->
+            <div id="checklist-container" class="space-y-2.5"></div>
+
+            <!-- 鑰匙點交動態表格 -->
+            <div class="mt-4 pt-4 border-t border-slate-200">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span class="font-bold text-sm text-slate-700"><i class="fa-solid fa-key mr-1 text-amber-600"></i>鑰匙點交清點（：數量正確 / ：數量有缺）</span>
+                <button type="button" id="btn-toggle-key-edit" onclick="toggleKeyListEditMode()" class="edit-only-btn hidden text-xs px-3 py-1 rounded border border-amber-600 text-amber-700 hover:bg-amber-50 font-semibold">
+                  <i class="fa-solid fa-pen mr-1"></i>編輯鑰匙清單（增刪項目）
+                </button>
+              </div>
+
+              <!-- 新增鑰匙列（編輯清單模式顯示） -->
+              <div id="key-add-bar" class="hidden flex flex-wrap gap-2 mb-3 p-2.5 bg-amber-50 border border-amber-200 rounded-lg">
+                <input type="text" id="new-key-name" placeholder="輸入新鑰匙名稱與數量（例：⑪北機坪機房*1隻）" class="flex-1 min-w-[200px] px-3 py-1.5 text-sm border rounded bg-white" />
+                <button type="button" onclick="addKeyItem()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded">
+                  <i class="fa-solid fa-plus mr-1"></i>新增鑰匙
+                </button>
+              </div>
+
+              <div id="keys-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+
+              <div class="mt-3">
+                <label class="block text-xs font-bold text-slate-600 mb-1">鑰匙缺漏或借出備註說明：</label>
+                <input type="text" id="key-remark" placeholder="例：②、⑥、⑨交由燈光監控席管控中" class="log-input w-full px-3 py-1.5 text-sm border rounded-lg bg-white" />
+              </div>
+            </div>
+
+            <!-- 常駐重要交接事項 -->
+            <div class="mt-4 pt-4 border-t border-slate-200">
+              <div class="flex items-center justify-between mb-1.5">
+                <label class="font-bold text-sm text-slate-700"><i class="fa-solid fa-thumbtack mr-1 text-rose-600"></i>常駐重要交接事項（自動沿用前班）</label>
+                <button type="button" id="btn-unlock-handover" onclick="toggleHandoverEdit()" class="edit-only-btn hidden text-xs px-2.5 py-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold">
+                  <i class="fa-solid fa-lock mr-1"></i>解鎖編輯常駐事項
+                </button>
+              </div>
+              <textarea id="handover-notes" rows="4" readonly class="w-full p-3 text-sm border rounded-lg bg-slate-100 text-slate-700 focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- 區塊 2：當班巡檢紀錄 -->
+        <div class="mb-8">
+          <div class="bg-slate-800 text-white px-4 py-2 rounded-t-lg">
+            <h3 class="font-bold text-sm sm:text-base"><i class="fa-solid fa-route mr-2"></i>二、當班巡檢紀錄</h3>
+          </div>
+          <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-4">
+            <div id="patrol-rows-container" class="space-y-3"></div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">異常說明（無異常則填「無」）：</label>
+              <input type="text" id="patrol-abnormal-note" value="無" class="log-input w-full px-3 py-1.5 text-sm border rounded-lg" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 區塊 3：空側監造單位例行回報 -->
+        <div class="mb-8">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-800 text-white px-4 py-2 rounded-t-lg">
+            <h3 class="font-bold text-sm sm:text-base"><i class="fa-solid fa-helmet-safety mr-2"></i>三、空側監造單位例行回報（每日 0730L / 1930L）</h3>
+            <span id="supervisor-sync-meta" class="text-xs text-sky-300">尚未有同步紀錄</span>
+          </div>
+          <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- 土木3號 -->
+            <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-sm text-slate-800">土木 3 號回報內容</span>
+                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
+                  <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
+                </button>
+              </div>
+              <textarea id="report-civil" rows="7" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input w-full p-2.5 text-sm border rounded-lg bg-white font-sans"></textarea>
+            </div>
+            <!-- 動力10號 -->
+            <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-sm text-slate-800">動力 10 號回報內容</span>
+                <button type="button" onclick="autoFormatReport('power')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
+                  <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
+                </button>
+              </div>
+              <textarea id="report-power" rows="7" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input w-full p-2.5 text-sm border rounded-lg bg-white font-sans"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- 區塊 4：臨時通報事件 -->
+        <div class="mb-8">
+          <div class="bg-slate-800 text-white px-4 py-2 rounded-t-lg">
+            <h3 class="font-bold text-sm sm:text-base"><i class="fa-solid fa-bell mr-2"></i>四、臨時通報事件（含系統告警、各單位通報、NOTAM、飛測等）</h3>
+          </div>
+          <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-4">
+            <!-- 快速新增事件工具列 -->
+            <div id="event-quick-adder" class="edit-only-btn hidden bg-sky-50 border border-sky-200 rounded-lg p-3 space-y-3">
+              <p class="text-xs font-bold text-sky-800"><i class="fa-solid fa-bolt mr-1"></i>快速新增通報事件（系統自動組裝標準句型）</p>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div>
+                  <label class="block text-xs text-slate-600 mb-0.5">1. 日期 (MM/DD)</label>
+                  <input type="text" id="evt-date" placeholder="11/26" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-600 mb-0.5">2. 本地時間 (自動加L)</label>
+                  <input type="text" id="evt-time" maxlength="4" placeholder="0752" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-600 mb-0.5">3. 通報單位</label>
+                  <select id="evt-unit-select" onchange="toggleCustomUnit()" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white">
+                    <option value="航務處">航務處</option>
+                    <option value="OCC">OCC</option>
+                    <option value="T2 OCC">T2 OCC</option>
+                    <option value="維護處">維護處</option>
+                    <option value="防災中心">防災中心</option>
+                    <option value="資通處">資通處</option>
+                    <option value="燈光值班">燈光值班</option>
+                    <option value="CUSTOM">其他（手動輸入）</option>
+                  </select>
+                </div>
+                <div id="evt-unit-custom-wrap" class="hidden">
+                  <label class="block text-xs text-slate-600 mb-0.5">自訂通報單位</label>
+                  <input type="text" id="evt-unit-custom" placeholder="輸入單位名稱" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-xs text-slate-600 mb-0.5">4. 通報事項</label>
+                  <input type="text" id="evt-desc" placeholder="例：514機坪後方有碎石" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-600 mb-0.5">5. 處理進度</label>
+                  <input type="text" id="evt-status" placeholder="例：已通知廠商處理" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
+                </div>
+              </div>
+              <div class="flex items-center gap-3">
+                <select id="evt-category" class="px-2.5 py-1.5 text-xs font-bold border rounded bg-white">
+                  <option value="open">加入「未結案」（將自動延續至下班）</option>
+                  <option value="closed">加入「已結案」</option>
+                </select>
+                <button type="button" onclick="addIncidentEvent()" class="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded">
+                  <i class="fa-solid fa-plus mr-1"></i>加入事件清單
+                </button>
+              </div>
+            </div>
+
+            <!-- 已結案清單 -->
+            <div>
+              <h4 class="font-bold text-sm text-emerald-700 mb-2"><i class="fa-solid fa-circle-check mr-1"></i>已結案：</h4>
+              <div id="events-closed-list" class="space-y-2"></div>
+            </div>
+
+            <!-- 未結案清單 -->
+            <div class="pt-3 border-t border-slate-200">
+              <h4 class="font-bold text-sm text-rose-700 mb-2"><i class="fa-solid fa-clock-rotate-left mr-1"></i>未結案（自動帶入前班未結案項目）：</h4>
+              <div id="events-open-list" class="space-y-2"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 區塊 5：簽名欄位預覽 -->
+        <div class="border border-slate-300 rounded-lg p-4 bg-slate-50">
+          <div class="grid grid-cols-2 gap-4 text-center">
+            <div class="border-r border-slate-300 py-4">
+              <p class="font-bold text-sm text-slate-700">值班人員（蓋職章處）</p>
+              <div class="h-12"></div>
+            </div>
+            <div class="py-4">
+              <p class="font-bold text-sm text-slate-700">接班人員（蓋職章處）</p>
+              <div class="h-12"></div>
+            </div>
+          </div>
+          <p class="text-right text-xs text-slate-400 mt-1">(雙面列印)</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== [區塊 E] 監造回報專屬頁籤 ==================== -->
+    <section id="view-supervisor" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-hard-hat mr-2 text-amber-600"></i>空側監造單位每日例行回報填報區</h2>
+          <p class="text-xs text-slate-500 mt-1">填報儲存後將自動同步至對應班別之「工程處值班日誌」中；若值班人員有微調亦會同步顯示於此。</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="date" id="sup-date" onchange="loadSupervisorForm()" class="px-3 py-1.5 border rounded-lg text-sm" />
+          <select id="sup-shift" onchange="loadSupervisorForm()" class="px-3 py-1.5 border rounded-lg text-sm bg-white">
+            <option value="日班">日班 (1930L 回報)</option>
+            <option value="夜班">夜班 (0730L 回報)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="sup-last-edited" class="text-xs bg-slate-100 px-3 py-2 rounded text-slate-600">
+        最後編修狀態：尚無資料
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div>
+          <div class="flex justify-between items-center mb-1.5">
+            <label class="font-bold text-sm text-slate-800">土木 3 號工作報告內容</label>
+            <button type="button" onclick="autoFormatSupervisorField('civil')" class="text-xs text-indigo-600 hover:underline">整理排版</button>
+          </div>
+          <textarea id="sup-civil-text" rows="10" placeholder="請輸入土木維護監造各維護標工作報告內容..." class="w-full p-3 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+        </div>
+        <div>
+          <div class="flex justify-between items-center mb-1.5">
+            <label class="font-bold text-sm text-slate-800">動力 10 號工作報告內容</label>
+            <button type="button" onclick="autoFormatSupervisorField('power')" class="text-xs text-indigo-600 hover:underline">整理排版</button>
+          </div>
+          <textarea id="sup-power-text" rows="10" placeholder="請輸入燈光/電力監造巡檢與查證工作內容..." class="w-full p-3 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+        </div>
+      </div>
+
+      <div class="flex justify-end pt-2">
+        <button onclick="saveSupervisorReport()" class="px-6 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg shadow transition">
+          <i class="fa-solid fa-cloud-arrow-up mr-1"></i>送出並同步至值班日誌
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== [區塊 F] 歷史資料月曆與批次匯出 ==================== -->
+    <section id="view-history" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保留 30 天以上）</h2>
+          <p class="text-xs text-slate-500 mt-1">點選班別按鈕可載入檢視，或勾選多筆班別進行批次 Word 匯出。</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold"><i class="fa-solid fa-chevron-left"></i></button>
+          <span id="calendar-month-label" class="font-bold text-base px-2"></span>
+          <button onclick="changeCalendarMonth(1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold"><i class="fa-solid fa-chevron-right"></i></button>
+          <button onclick="batchExportSelected()" class="ml-2 px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg shadow">
+            <i class="fa-solid fa-file-export mr-1"></i>匯出已勾選 (<span id="batch-count">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold text-slate-500 py-1">
+        <div class="text-rose-500">日</div><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div class="text-sky-600">六</div>
+      </div>
+      <div id="calendar-grid" class="grid grid-cols-7 gap-1.5"></div>
+    </section>
+
+    <!-- ==================== [區塊 G] 管理員後台 ==================== -->
+    <section id="view-admin" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-shield mr-2 text-amber-600"></i>系統管理員後台</h2>
+          <p class="text-xs text-slate-500 mt-1">管理帳號審核狀態、免審核開關與管理員權限指派（基於資安規範，系統不儲存亦不顯示任何使用者密碼）。</p>
+        </div>
+
+        <!-- 臨時免審核開關 -->
+        <div class="flex items-center gap-3 bg-amber-50 border border-amber-200 px-4 py-2.5 rounded-lg">
+          <div>
+            <p class="text-xs font-bold text-amber-900">工程處信箱臨時免審核開關</p>
+            <p class="text-[11px] text-amber-700">開啟時 @taoyuan-airport.com 自動通過；外部監造信箱仍須人工審核</p>
+          </div>
+          <label class="relative inline-flex items-center cursor-pointer">
+            <input type="checkbox" id="toggle-auto-approve" onchange="updateAutoApproveSetting()" class="sr-only peer">
+            <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+          </label>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-100 border-b border-slate-300 text-slate-700">
+              <th class="p-3">姓名</th>
+              <th class="p-3">科別 / 單位</th>
+              <th class="p-3">電子信箱</th>
+              <th class="p-3">角色</th>
+              <th class="p-3">審核狀態</th>
+              <th class="p-3">操作管理</th>
+            </tr>
+          </thead>
+          <tbody id="admin-users-tbody" class="divide-y divide-slate-200"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="bg-slate-900 text-slate-400 text-xs text-center py-3 mt-8">
+    桃園國際機場股份有限公司 工程處值班日誌填報系統
+  </footer>
+
+  <!-- Firebase SDK (Compat 版本便於純靜態部署與全域管理) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

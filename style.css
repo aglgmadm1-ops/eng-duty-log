@@ -1,0 +1,42 @@
+/* ==========================================================================
+   桃園國際機場公司工程處值班日誌填報系統 - 自訂樣式表
+   ========================================================================== */
+
+body {
+  font-family: "Microsoft JhengHei", "微軟正黑體", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* 唯讀模式下的輸入框視覺區隔 */
+input:disabled,
+textarea:disabled,
+select:disabled {
+  background-color: #f8fafc !important;
+  color: #334155 !important;
+  cursor: not-allowed;
+  border-color: #e2e8f0;
+}
+
+/* 月曆格子自適應高度 */
+.calendar-cell {
+  min-height: 86px;
+}
+
+@media (max-width: 640px) {
+  .calendar-cell {
+    min-height: 74px;
+    padding: 4px;
+  }
+}
+
+/* 自訂捲軸美化 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 3px;
+}
