@@ -41,7 +41,7 @@ const LOCAL_OVERRIDE_GEMINI_KEY = "tya_duty_local_gemini_key_v1";
 
 // ============================================================================
 // === [模組 3] 工具函式與 UI 輔助 ===
-// 功能說明：顯示載入遮罩、民國年轉換、圓圈編號推算與圖片壓縮。
+// 功能說明：顯示載入遮罩、民國年轉換、圓圈編號推算與圖片壓縮（含 HEIC/HEIF 轉檔）。
 // ============================================================================
 function showLoader(text = "系統處理中，請稍候...") {
   document.getElementById("loader-text").innerText = text;
@@ -98,7 +98,24 @@ function getNextCircleNumber(keysArray) {
   return CONFIG.CIRCLE_NUMBERS[nextIdx];
 }
 
-function compressImageToDataUrl(file, maxWidth = 640, quality = 0.72) {
+async function compressImageToDataUrl(file, maxWidth = 640, quality = 0.72) {
+  let targetBlob = file;
+  const fileNameLower = (file.name || "").toLowerCase();
+  const isHeic = file.type === "image/heic" || file.type === "image/heif" ||
+    fileNameLower.endsWith(".heic") || fileNameLower.endsWith(".heif");
+
+  if (isHeic) {
+    if (typeof heic2any === "undefined") {
+      throw new Error("HEIC 轉檔元件尚未載入完成，請重新整理網頁後再試！");
+    }
+    const converted = await heic2any({
+      blob: file,
+      toType: "image/jpeg",
+      quality: 0.85
+    });
+    targetBlob = Array.isArray(converted) ? converted[0] : converted;
+  }
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -122,7 +139,7 @@ function compressImageToDataUrl(file, maxWidth = 640, quality = 0.72) {
       img.src = e.target.result;
     };
     reader.onerror = reject;
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(targetBlob);
   });
 }
 
@@ -1073,8 +1090,8 @@ function updateAiKeyBadgeStatus() {
     badge.innerText = "雲端共用金鑰已就緒";
     badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
   } else if (sharedKey) {
-    badge.innerText = "已載入自訂金鑰";
-    badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-sky-100 text-sky-800";
+    badge.innerText = "已載入雲端金鑰";
+    badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
   } else {
     badge.innerText = "尚未設定金鑰";
     badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800";
@@ -1150,7 +1167,9 @@ function handleAiImageOcrUpload(event) {
 }
 
 async function prepareAiPreviewFile(file) {
-  if (!file.type.startsWith("image/")) {
+  const fileNameLower = (file.name || "").toLowerCase();
+  const isImage = file.type.startsWith("image/") || fileNameLower.endsWith(".heic") || fileNameLower.endsWith(".heif");
+  if (!isImage) {
     alert("請上傳圖片格式檔案！");
     return;
   }
@@ -1171,7 +1190,7 @@ function removeAiPreviewImage() {
   document.getElementById("ai-drop-zone").classList.remove("hidden");
 }
 
-// 動態獲取當前 API Key 真正支援視覺生成的有效模型清單（同訂便當系統）
+// 動態獲取當前 API Key 真正支援視覺生成的有效模型清單
 async function getAvailableGeminiModels(apiKey) {
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
@@ -1230,7 +1249,7 @@ async function startAiDutyOcrScan() {
   let usedModel = "";
   let isNetworkBlocked = false;
 
-  // 第一階段：優先嘗試瀏覽器直連（同訂便當系統，速度最快）
+  // 第一階段：優先嘗試瀏覽器直連
   for (let i = 0; i < candidateModels.length; i++) {
     const modelName = candidateModels[i];
     btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${modelName} 辨識中 (${i + 1}/${candidateModels.length})...`;
@@ -1269,7 +1288,7 @@ async function startAiDutyOcrScan() {
       lastError = `${modelName}: ${err.message}`;
       if (err.name === "TypeError" || err.message.includes("Failed to fetch")) {
         isNetworkBlocked = true;
-        break; // 偵測到內網防火牆阻擋直接連線，立刻轉走 GAS 通道
+        break;
       }
     }
   }
@@ -1302,7 +1321,7 @@ async function startAiDutyOcrScan() {
   btnTxt.innerHTML = `<i class="fa-solid fa-robot"></i> 開始進行 AI 截圖辨識`;
 
   if (!parsedResult) {
-    alert(`AI 辨識失敗：\n${lastError}\n\n請確認管理後台設定的 API Key 是否為 Google Cloud Console 產生的標準「AIzaSy...」金鑰。`);
+    alert(`AI 辨識失敗：\n${lastError}\n\n請確認管理後台設定的 API Key 是否有效。`);
     return;
   }
 
@@ -1420,7 +1439,7 @@ function confirmImportAiEvents() {
   renderIncidentEvents(true);
 }
 
-// --- 臨時通報事件新增與狀態流轉（缺少欄位自動補「(未填寫)」） ---
+// --- 臨時通報事件新增與狀態流轉（支援手動勾選或一鍵切換「(續前班)」，缺少欄位自動補「(未填寫)」） ---
 function toggleCustomUnit() {
   const val = document.getElementById("evt-unit-select").value;
   document.getElementById("evt-unit-custom-wrap").classList.toggle("hidden", val !== "CUSTOM");
@@ -1435,8 +1454,10 @@ function addIncidentEvent() {
   const descPart = document.getElementById("evt-desc").value.trim() || "(未填寫)";
   const statusPart = document.getElementById("evt-status").value.trim() || "(未填寫)";
   const category = document.getElementById("evt-category").value;
+  const addPrevPrefix = document.getElementById("evt-prefix-prev")?.checked;
 
-  const sentence = `${datePart} ${timeWithL}，${unitPart}通報，${descPart}，${statusPart}。`;
+  const prefix = addPrevPrefix ? "(續前班)" : "";
+  const sentence = `${prefix}${datePart} ${timeWithL}，${unitPart}通報，${descPart}，${statusPart}。`;
 
   APP_STATE.currentLogData.events[category].push({
     id: "evt_" + Date.now(),
@@ -1445,6 +1466,20 @@ function addIncidentEvent() {
 
   document.getElementById("evt-desc").value = "";
   document.getElementById("evt-status").value = "";
+  if (document.getElementById("evt-prefix-prev")) {
+    document.getElementById("evt-prefix-prev").checked = false;
+  }
+  renderIncidentEvents(true);
+}
+
+function toggleEventPrevPrefix(category, idx) {
+  const item = APP_STATE.currentLogData.events[category][idx];
+  if (!item) return;
+  if (item.text.startsWith("(續前班)")) {
+    item.text = item.text.replace(/^\(續前班\)\s*/, "");
+  } else {
+    item.text = `(續前班)${item.text}`;
+  }
   renderIncidentEvents(true);
 }
 
@@ -1477,6 +1512,7 @@ function renderIncidentEvents(enableEdit) {
 
   if (openArr.length === 0) openList.innerHTML = `<p class="text-xs text-slate-400">無未結案事件</p>`;
   openArr.forEach((evt, idx) => {
+    const hasPrefix = evt.text.startsWith("(續前班)");
     const row = document.createElement("div");
     row.className = "flex flex-col sm:flex-row sm:items-start gap-2 bg-rose-50/50 border border-rose-200 p-2 rounded-lg";
     row.innerHTML = `
@@ -1488,6 +1524,9 @@ function renderIncidentEvents(enableEdit) {
       </div>
       ${enableEdit ? `
         <div class="flex sm:flex-col gap-1.5 justify-end">
+          <button type="button" onclick="toggleEventPrevPrefix('open', ${idx})" class="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold rounded whitespace-nowrap">
+            ${hasPrefix ? "移除(續前班)" : "+ 加上(續前班)"}
+          </button>
           <button type="button" onclick="moveEventToClosed(${idx})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded whitespace-nowrap">
             <i class="fa-solid fa-check mr-1"></i>移至已結案
           </button>
@@ -1514,12 +1553,12 @@ function deleteEvent(category, idx) {
   renderIncidentEvents(true);
 }
 
-// --- 臨時通報事件現場照片上傳與預覽（一行三張） ---
+// --- 臨時通報事件現場照片上傳與預覽（一行三張，支援 HEIC/HEIF 自動轉 JPEG） ---
 async function handleEventPhotosUpload(event) {
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
 
-  showLoader(`正在處理並壓縮 ${files.length} 張現場照片...`);
+  showLoader(`正在處理並壓縮 ${files.length} 張現場照片（含 HEIC 轉檔）...`);
   try {
     if (!Array.isArray(APP_STATE.currentLogData.eventPhotos)) {
       APP_STATE.currentLogData.eventPhotos = [];
@@ -2332,9 +2371,7 @@ async function batchExportSelected() {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制（含共用 Gemini Key 與常用通報單位設定） ===
-// 功能說明：審核註冊人員、控制臨時免審核開關、管理雲端共用 Gemini API Key、
-//          指派管理員與管理常用通報單位清單。
+// === [模組 11] 管理員後台控制（含密碼遮罩隱藏明碼之共用 Gemini Key 與常用通報單位設定） ===
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
@@ -2348,7 +2385,22 @@ async function loadAdminDashboard() {
     }
     renderAdminUnitsList();
 
-    document.getElementById("admin-gemini-key-input").value = APP_STATE.sharedGeminiApiKey || "";
+    const keyInput = document.getElementById("admin-gemini-key-input");
+    const keyTag = document.getElementById("admin-key-status-tag");
+    keyInput.type = "password";
+    keyInput.value = APP_STATE.sharedGeminiApiKey || "";
+    if (document.getElementById("admin-key-eye-icon")) {
+      document.getElementById("admin-key-eye-icon").className = "fa-regular fa-eye";
+    }
+    if (keyTag) {
+      if (APP_STATE.sharedGeminiApiKey) {
+        keyTag.innerText = "已設定雲端共用金鑰（已隱藏）";
+        keyTag.className = "text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
+      } else {
+        keyTag.innerText = "尚未設定金鑰";
+        keyTag.className = "text-xs px-2.5 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800";
+      }
+    }
 
     const usersSnap = await db.collection("users").orderBy("createdAt", "desc").get();
     const tbody = document.getElementById("admin-users-tbody");
@@ -2387,8 +2439,22 @@ async function loadAdminDashboard() {
   }
 }
 
+function toggleAdminKeyVisibility() {
+  const input = document.getElementById("admin-gemini-key-input");
+  const icon = document.getElementById("admin-key-eye-icon");
+  if (!input || !icon) return;
+  if (input.type === "password") {
+    input.type = "text";
+    icon.className = "fa-regular fa-eye-slash";
+  } else {
+    input.type = "password";
+    icon.className = "fa-regular fa-eye";
+  }
+}
+
 async function adminSaveGeminiApiKey() {
-  const newKey = document.getElementById("admin-gemini-key-input").value.trim();
+  const keyInput = document.getElementById("admin-gemini-key-input");
+  const newKey = keyInput.value.trim();
   if (!newKey) {
     alert("請輸入有效的 Gemini API Key！");
     return;
@@ -2397,6 +2463,15 @@ async function adminSaveGeminiApiKey() {
   try {
     await db.collection("settings").doc("global").set({ geminiApiKey: newKey }, { merge: true });
     APP_STATE.sharedGeminiApiKey = newKey;
+    keyInput.type = "password";
+    if (document.getElementById("admin-key-eye-icon")) {
+      document.getElementById("admin-key-eye-icon").className = "fa-regular fa-eye";
+    }
+    const keyTag = document.getElementById("admin-key-status-tag");
+    if (keyTag) {
+      keyTag.innerText = "已設定雲端共用金鑰（已隱藏）";
+      keyTag.className = "text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
+    }
     updateAiKeyBadgeStatus();
     hideLoader();
     alert("共用 Gemini API Key 已成功更新至 Firebase！所有值班同仁皆可直接使用 AI 辨識。");
