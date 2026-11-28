@@ -1,69 +1,11 @@
 // ============================================================================
-// === [模組 1] 全域設定與系統常數 (CONFIG) ===
-// 功能說明：集中管理 Firebase 金鑰、Google Apps Script 後端網址、公司網域限制、
-//          預設檢核清單、預設鑰匙清單、圓圈數字對照表與預設通報單位。
+// === [模組 1] 初始化 Firebase 連線（讀取外部獨立設定檔 config.js） ===
+// 功能說明：確保 config.js 已正確載入，並初始化 Firebase Auth 與 Firestore。
 // ============================================================================
-const CONFIG = {
-  // 1. Firebase 專案設定（請替換為您的 Firebase 專案設定值）
-  FIREBASE: {
-    apiKey: "AIzaSyCprY95JqGOjn_8Q0-mK7zgYmsKnY10VmU",
-	authDomain: "eng-duty-report.firebaseapp.com",
-	projectId: "eng-duty-report",
-	storageBucket: "eng-duty-report.firebasestorage.app",
-	messagingSenderId: "651208612855",
-	appId: "1:651208612855:web:dca84060dfc6a9fa76acf2"
-  },
+if (typeof CONFIG === "undefined") {
+  alert("系統錯誤：找不到 config.js 設定檔，請確認 config.js 已上傳至同一目錄！");
+}
 
-  // 2. Google Apps Script (GAS) Web App 部署網址（負責 2FA 寄信與 Word 附件寄送）
-  GAS_WEB_APP_URL: "https://script.google.com/macros/s/AKfycbyDUACylCcrm7ekrI9VSO04vxO5Qm1W4zN70ySv5uslhTRF85E_OM5Uas5eZmYZdmA/exec",
-
-  // 3. 內部員工信箱網域限制
-  COMPANY_EMAIL_DOMAIN: "@taoyuan-airport.com",
-
-  // 4. 歷史資料保留建議天數
-  RETENTION_DAYS: 30,
-
-  // 5. 圓圈數字字元表（① ~ ⑳，供快捷插入與新增鑰匙自動編號）
-  CIRCLE_NUMBERS: ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳"],
-
-  // 6. 預設常用通報單位（管理員可於後台動態增刪覆寫）
-  DEFAULT_REPORT_UNITS: ["航務處", "OCC", "T2 OCC", "維護處", "防災中心", "資通處", "燈光值班"],
-
-  // 7. 接班例行檢核預設題目（支援後續動態增刪修改並延續）
-  DEFAULT_CHECKLIST: [
-    { id: "chk_1", label: "確認前一班未完成工項有無重大影響營運或營運受限，後續規劃安排及預計完成期限", hasNote: true, placeholder: "補充說明（選填）" },
-    { id: "chk_2", label: "確認航機起降方向、能見度、天候及風向", hasNote: true, placeholder: "例：05L、RVR>8000、晴" },
-    { id: "chk_3", label: "值班人員需確認燈光監控系統(含控制權)、電力系統及燈具設施之運轉狀況", hasNote: true, placeholder: "例：TAG Server2(Master)、電力雙迴路供電正常" },
-    { id: "chk_4", label: "確認燈光及土木配合飛航公告(NOTAM)遮蔽及阻絕區域及時間(以網站發布公告為準)", hasNote: true, placeholder: "補充說明（選填）" },
-    { id: "chk_5", label: "確認當班各燈光及土木廠商已完成每日工具箱會議及危害告知", hasNote: false },
-    { id: "chk_6", label: "確認前一班重要交接事項(含鑰匙)及未完成事項", hasNote: false }
-  ],
-
-  // 8. 預設鑰匙點交清單（支援後續動態增刪修改並延續）
-  DEFAULT_KEYS: [
-    { id: "k1", name: "①外燈區*2隻", status: "OK" },
-    { id: "k2", name: "②05R APP鐵門*1隻", status: "OK" },
-    { id: "k3", name: "③舊變電站*1串(共3隻)", status: "OK" },
-    { id: "k4", name: "④D5庫房*1隻", status: "OK" },
-    { id: "k5", name: "⑤新變電站*1串(共7隻)", status: "OK" },
-    { id: "k6", name: "⑥監控室內鑰匙櫃*1隻", status: "OK" },
-    { id: "k7", name: "⑧變電站電腦室*1串(電腦室*4隻+機櫃*1隻)", status: "OK" },
-    { id: "k8", name: "⑨訓練教室*1隻", status: "OK" },
-    { id: "k9", name: "⑩訓練教室交誼廳*1隻", status: "OK" }
-  ],
-
-  // 9. 預設常駐重要交接事項（支援簡易富文本 HTML 排版）
-  DEFAULT_HANDOVER_HTML:
-    "<div>北登如設影響旅客及營運的事件，應請駐T3北登維護商第1時間暫處理(除非技術上無法處理)</div>" +
-    "<div>T3防災中心，新成立電話 03-3061840~3061844，共5支號碼皆可聯繫。</div>" +
-    "<div>電車停用巡迴巴士(巡巴)問題可聯繫廠商經理吳先生0931585205。</div>" +
-    "<div>有關與航警聯合巡檢作業：每日上午09：15L 航警會主動聯繫DC，並由DC帶領航警前往T3現場，若航警因勤務調整時間或出勤分隊，或有特殊情況，會主動連絡值班席協處。(03 3983516)</div>",
-
-  // 10. 預設當班巡檢紀錄標題括號說明
-  DEFAULT_PATROL_SUBTITLE: "(依實作記錄，建議至少加入跑道聯合巡場作巡檢，非每個時段都必須巡檢)"
-};
-
-// 初始化 Firebase
 firebase.initializeApp(CONFIG.FIREBASE);
 const auth = firebase.auth();
 const db = firebase.firestore();
@@ -362,7 +304,6 @@ async function initAuthenticatedWorkspace() {
   const roleLabel = p.role === "admin" ? "管理員" : (p.role === "supervisor" ? "監造單位" : "值班人員");
   document.getElementById("nav-user-badge").innerText = `${p.dept}｜${p.name} (${roleLabel})`;
 
-  // 載入後台設定（常用通報單位清單）
   await loadGlobalReportUnits();
   renderCircleNumberToolbar();
 
@@ -384,7 +325,6 @@ async function initAuthenticatedWorkspace() {
   }
 }
 
-// 載入後台設定的常用通報單位清單
 async function loadGlobalReportUnits() {
   try {
     const sysSnap = await db.collection("settings").doc("global").get();
@@ -415,7 +355,6 @@ function renderReportUnitDropdown() {
   sel.appendChild(customOpt);
 }
 
-// 渲染圓圈數字快捷插入按鈕（① ~ ⑳）
 function renderCircleNumberToolbar() {
   const bar = document.getElementById("circle-num-toolbar");
   if (!bar) return;
@@ -507,7 +446,6 @@ async function loadShiftLog(dateStr, shiftType, enableEdit) {
 
     if (docSnap.exists) {
       APP_STATE.currentLogData = docSnap.data();
-      // 向下相容舊資料結構補齊
       if (!APP_STATE.currentLogData.patrolSubtitle) {
         APP_STATE.currentLogData.patrolSubtitle = CONFIG.DEFAULT_PATROL_SUBTITLE;
       }
@@ -558,7 +496,6 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
 
   if (prevSnap.exists) {
     const pData = prevSnap.data();
-    // 繼承前一班動態修改後的檢核項目文字與勾選狀態
     if (pData.checklist && Array.isArray(pData.checklist)) {
       inheritedChecklist = pData.checklist.map((item, idx) => {
         const fallbackMeta = CONFIG.DEFAULT_CHECKLIST[idx] || {};
@@ -583,7 +520,6 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
     }
     if (pData.patrolSubtitle) inheritedPatrolSubtitle = pData.patrolSubtitle;
 
-    // 僅自動帶入前一班「未結案」事件並加上 (續前班)；前一班「已結案」不帶入
     if (pData.events && Array.isArray(pData.events.open)) {
       inheritedOpenEvents = pData.events.open.map(evt => {
         const text = evt.text.startsWith("(續前班)") ? evt.text : `(續前班)${evt.text}`;
@@ -666,17 +602,14 @@ function renderLogEditorUI(enableEdit) {
     document.getElementById("patrol-subtitle-edit-bar").classList.add("hidden");
   }
 
-  // 1. 渲染可動態編輯的接班例行檢核項目
   renderChecklistItems(enableEdit);
-
-  // 2. 渲染可動態編輯的鑰匙點交表格
   renderKeysGrid(enableEdit);
+
   const keyRemarkInput = document.getElementById("key-remark");
   keyRemarkInput.value = data.keyRemark || "";
   keyRemarkInput.disabled = !enableEdit;
   keyRemarkInput.oninput = (e) => { data.keyRemark = e.target.value; updatePageCapacity(); };
 
-  // 3. 渲染常駐交接事項（富文本編輯器，預設鎖定防誤觸）
   const handoverEl = document.getElementById("handover-editor");
   handoverEl.innerHTML = data.handoverHtml || CONFIG.DEFAULT_HANDOVER_HTML;
   handoverEl.contentEditable = "false";
@@ -684,7 +617,6 @@ function renderLogEditorUI(enableEdit) {
   document.getElementById("handover-toolbar").classList.add("hidden");
   document.getElementById("btn-unlock-handover").innerHTML = '<i class="fa-solid fa-lock mr-1"></i>解鎖編輯常駐事項';
 
-  // 4. 渲染當班巡檢紀錄與標題括號說明
   const subText = data.patrolSubtitle || CONFIG.DEFAULT_PATROL_SUBTITLE;
   document.getElementById("patrol-subtitle-display").innerText = subText;
   document.getElementById("patrol-subtitle-input").value = subText;
@@ -739,7 +671,6 @@ function renderLogEditorUI(enableEdit) {
   abnormalInput.disabled = !enableEdit;
   abnormalInput.oninput = (e) => { data.patrolAbnormalNote = e.target.value; };
 
-  // 5. 渲染空側監造回報
   const civilArea = document.getElementById("report-civil");
   const powerArea = document.getElementById("report-power");
   civilArea.value = data.supervisorReport?.civil || "";
@@ -765,12 +696,10 @@ function renderLogEditorUI(enableEdit) {
     ? `最後編修：${data.supervisorReport.lastEditedBy} (${data.supervisorReport.lastEditedAt})`
     : "尚未有同步編修紀錄";
 
-  // 6. 渲染臨時通報事件（已結案 / 未結案）
   renderIncidentEvents(enableEdit);
   updatePageCapacity();
 }
 
-// --- 檢核項目動態增刪改 ---
 function renderChecklistItems(enableEdit) {
   const chkContainer = document.getElementById("checklist-container");
   chkContainer.innerHTML = "";
@@ -849,13 +778,11 @@ function removeChecklistItem(idx) {
   updatePageCapacity();
 }
 
-// --- 鑰匙清單動態渲染與增刪改邏輯（使用通用 ✓ 與 ✗，並自動加上圓圈編號） ---
 function renderKeysGrid(enableEdit) {
   const grid = document.getElementById("keys-grid");
   grid.innerHTML = "";
   const keys = APP_STATE.currentLogData.keys || [];
 
-  // 更新新增列的下一個圓圈編號預覽
   const nextSymEl = document.getElementById("next-key-circle-preview");
   if (nextSymEl) nextSymEl.innerText = getNextCircleNumber(keys);
 
@@ -915,7 +842,6 @@ function addKeyItem() {
   let rawName = input.value.trim();
   if (!rawName) return;
 
-  // 若使用者未自行輸入圓圈編號，自動補上下一個圓圈編號
   const hasCircle = CONFIG.CIRCLE_NUMBERS.some(sym => rawName.startsWith(sym));
   if (!hasCircle) {
     const autoSym = getNextCircleNumber(APP_STATE.currentLogData.keys);
@@ -939,7 +865,6 @@ function removeKeyItem(idx) {
   updatePageCapacity();
 }
 
-// --- 常駐重要交接事項（簡易富文本編輯器控制） ---
 function toggleHandoverEdit() {
   const el = document.getElementById("handover-editor");
   const toolbar = document.getElementById("handover-toolbar");
@@ -966,7 +891,6 @@ function syncHandoverContent() {
   updatePageCapacity();
 }
 
-// --- 當班巡檢標題括號文字編輯 ---
 function togglePatrolSubtitleEdit() {
   const bar = document.getElementById("patrol-subtitle-edit-bar");
   bar.classList.toggle("hidden");
@@ -982,7 +906,6 @@ function setPatrolResult(idx, res) {
   renderLogEditorUI(true);
 }
 
-// 一鍵自動整理監造回報排版
 function cleanReportText(raw) {
   if (!raw) return "";
   return raw
@@ -1000,7 +923,6 @@ function autoFormatReport(type) {
   updatePageCapacity();
 }
 
-// 臨時通報事件新增與狀態流轉
 function toggleCustomUnit() {
   const val = document.getElementById("evt-unit-select").value;
   document.getElementById("evt-unit-custom-wrap").classList.toggle("hidden", val !== "CUSTOM");
@@ -1260,7 +1182,6 @@ function buildDocxDocument(logData) {
     children: [new TextRun({ text: String(text || ""), ...fontStyle, ...(options.run || {}) })]
   });
 
-  // 動態建立鑰匙點交表格（使用標準 ✓ 與 ✗ 符號）
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -1282,7 +1203,6 @@ function buildDocxDocument(logData) {
     keyRows.push(new TableRow({ children: cells }));
   }
 
-  // 當班巡檢表格
   const patrolRows = [
     new TableRow({
       children: [
@@ -1303,18 +1223,15 @@ function buildDocxDocument(logData) {
     })
   ];
 
-  // 檢核項目段落（使用動態編輯後的標題）
   const checklistParas = (logData.checklist || []).map((item) => {
     const box = item.checked ? "■" : "□";
     const noteStr = item.note ? `  【${item.note}】` : "";
     return makePara(`${box} ${item.label}${noteStr}`);
   });
 
-  // 常駐交接事項段落
   const handoverLines = htmlToPlainLines(logData.handoverHtml);
   const handoverParas = handoverLines.map(line => makePara(line));
 
-  // 臨時通報事件段落
   const closedParas = (logData.events.closed.length ? logData.events.closed : [{ text: "無" }])
     .map((e, i) => makePara(logData.events.closed.length ? `${i + 1}. ${e.text}` : "無"));
   const openParas = (logData.events.open.length ? logData.events.open : [{ text: "無" }])
