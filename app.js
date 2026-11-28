@@ -763,11 +763,11 @@ function renderLogEditorUI(enableEdit) {
           <span>跑道 05R/23L</span>
         </label>
         <input type="text" value="${escapeHtml(slotObj.taxiway || "")}" ${!enableEdit ? "disabled" : ""}
-          placeholder="滑行道（選填）"
+          placeholder="滑行道（填寫即自動勾選）"
           oninput="APP_STATE.currentLogData.patrol[${idx}].taxiway = this.value"
-          class="w-32 px-2 py-1 text-xs border rounded bg-white" />
+          class="w-40 px-2 py-1 text-xs border rounded bg-white" />
         <input type="text" value="${escapeHtml(slotObj.other || "")}" ${!enableEdit ? "disabled" : ""}
-          placeholder="其他區域（如燈光監控系統）"
+          placeholder="其他區域（填寫即自動勾選）"
           oninput="APP_STATE.currentLogData.patrol[${idx}].other = this.value"
           class="w-44 px-2 py-1 text-xs border rounded bg-white" />
       </div>
@@ -1079,11 +1079,8 @@ function updateAiKeyBadgeStatus() {
   if (localKey) {
     badge.innerText = "使用本機臨時金鑰";
     badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800";
-  } else if (sharedKey && sharedKey.startsWith("AIza")) {
-    badge.innerText = "雲端共用金鑰已就緒";
-    badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
   } else if (sharedKey) {
-    badge.innerText = "已載入雲端金鑰";
+    badge.innerText = "雲端共用金鑰已就緒";
     badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
   } else {
     badge.innerText = "尚未設定金鑰";
@@ -1714,7 +1711,7 @@ async function saveSupervisorReport() {
 }
 
 // ============================================================================
-// === [模組 9] 公文原版樣式 Word (.docx) 匯出（完全對齊 1151127 原版＋雙面不跨第3頁） ===
+// === [模組 9] 公文原版樣式 Word (.docx) 匯出 ===
 // ============================================================================
 function parseInlineHtmlToRuns(html, baseFontSize = 20, prefixRuns = []) {
   const { TextRun } = window.docx;
@@ -1816,19 +1813,18 @@ function buildDocxDocument(logData) {
   const {
     Document, Paragraph, TextRun, Table, TableRow, TableCell,
     WidthType, AlignmentType, BorderStyle, PageBreak, ImageRun,
-    VerticalAlign, ShadingType, Footer
+    VerticalAlign, Footer
   } = window.docx;
 
-  const SZ_BODY = 20;   // 10pt（精緻公文標準字級，確保雙面列印不溢出第 3 頁）
+  const SZ_BODY = 20;   // 10pt
   const SZ_HEAD = 22;   // 11pt
-  const SZ_BOX  = 26;   // 13pt（放大勾選方塊 ■ / □，與中文字比例協調）
+  const SZ_BOX  = 26;   // 13pt（放大勾選方塊 ■ / □）
   const SZ_TITLE = 28;  // 14pt
 
   const thickBorder = { style: BorderStyle.SINGLE, size: 18, color: "000000" };
   const thinBorder = { style: BorderStyle.SINGLE, size: 6, color: "000000" };
   const noneBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
 
-  // 外框儲存格統一留白內距（解決鑰匙表與外框太接近的問題）
   const outerCellMargins = { top: 75, bottom: 75, left: 110, right: 110 };
 
   const makePara = (text, options = {}) => new Paragraph({
@@ -1842,7 +1838,7 @@ function buildDocxDocument(logData) {
     })]
   });
 
-  // 1. 接班例行檢核（放大勾選方塊）
+  // 1. 接班例行檢核
   const checklistParas = (logData.checklist || []).map(item => {
     const boxRun = new TextRun({
       text: item.checked ? "■" : "□",
@@ -1868,7 +1864,7 @@ function buildDocxDocument(logData) {
     return new Paragraph({ spacing: { before: 15, after: 15, line: 225 }, children });
   });
 
-  // 2. 鑰匙點交表格
+  // 2. 鑰匙點交表格（將說明與備註合併至鑰匙表最下方同一框內）
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -1897,10 +1893,37 @@ function buildDocxDocument(logData) {
     keyRows.push(new TableRow({ children: cells }));
   }
 
+  // 鑰匙說明與備註合併至鑰匙表格最下方同一框內（columnSpan: 8）
+  keyRows.push(
+    new TableRow({
+      children: [
+        new TableCell({
+          columnSpan: 8,
+          margins: { top: 45, bottom: 45, left: 75, right: 75 },
+          borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
+          children: [
+            makePara("✓：數量正確。✗：數量有缺，請於備註說明(為鑰匙編號)；", { spacing: { before: 10, after: 10, line: 215 } }),
+            new Paragraph({
+              spacing: { before: 10, after: 10, line: 215 },
+              children: [
+                new TextRun({ text: "備註：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true }),
+                new TextRun({
+                  text: logData.keyRemark || "無",
+                  font: "Microsoft JhengHei",
+                  size: SZ_BODY,
+                  highlight: logData.keyRemark ? "yellow" : undefined
+                })
+              ]
+            })
+          ]
+        })
+      ]
+    })
+  );
+
   const handoverParas = parseRichHtmlToDocxParagraphs(logData.handoverHtml, SZ_BODY);
 
-  // 3. 當班巡檢紀錄（依原版顯示雙班時段並塗黑非當班時段 + 放大勾選方塊 + 三行原版區域格式）
-  const isDayShift = logData.shift === "日班";
+  // 3. 當班巡檢紀錄（移除時段塗黑；巡檢區域四項最前面皆有勾選框，有勾選/填寫即自動塗黑 ■）
   const timePairMap = [
     { day: "0830~1230", night: "2030~0030" },
     { day: "1230~1630", night: "0030~0430" },
@@ -1934,48 +1957,49 @@ function buildDocxDocument(logData) {
     ...logData.patrol.map((p, idx) => {
       const pair = timePairMap[idx] || { day: p.timeSlot, night: "" };
 
-      // 依當班班別，將非當班的時段以黑底白字塗黑標示（還原原版公文塗黑效果）
-      const dayTimePara = new Paragraph({
+      const dayTimePara = makePara(pair.day, {
         alignment: AlignmentType.CENTER,
-        spacing: { before: 20, after: 20, line: 220 },
-        shading: !isDayShift ? { type: ShadingType.SOLID, color: "000000", fill: "000000" } : undefined,
-        children: [new TextRun({
-          text: pair.day,
-          font: "Microsoft JhengHei",
-          size: SZ_BODY,
-          bold: isDayShift,
-          color: !isDayShift ? "000000" : "000000"
-        })]
+        spacing: { before: 15, after: 15, line: 220 }
+      });
+      const nightTimePara = makePara(pair.night, {
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 15, after: 15, line: 220 }
       });
 
-      const nightTimePara = new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 20, after: 20, line: 220 },
-        shading: isDayShift ? { type: ShadingType.SOLID, color: "000000", fill: "000000" } : undefined,
-        children: [new TextRun({
-          text: pair.night,
-          font: "Microsoft JhengHei",
-          size: SZ_BODY,
-          bold: !isDayShift,
-          color: isDayShift ? "000000" : "000000"
-        })]
-      });
+      const taxiwayVal = (p.taxiway || "").trim();
+      const otherVal = (p.other || "").trim();
+      const hasTaxiway = taxiwayVal.length > 0 && taxiwayVal !== "無";
+      const hasOther = otherVal.length > 0 && otherVal !== "無";
 
-      // 巡檢區域：還原 1151127 原版三行式呈現（跑道兩項並列、滑行道獨立一行、其他獨立一行）
+      // 跑道：最前面皆有勾選框，有勾選即塗黑 ■
       const rwyPara = new Paragraph({
         spacing: { before: 15, after: 15, line: 220 },
         children: [
-          new TextRun({ text: "跑道：", font: "Microsoft JhengHei", size: SZ_BODY }),
           new TextRun({ text: p.rwy05L ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
-          new TextRun({ text: "05L/23R      跑道：", font: "Microsoft JhengHei", size: SZ_BODY }),
+          new TextRun({ text: "跑道：05L/23R      ", font: "Microsoft JhengHei", size: SZ_BODY }),
           new TextRun({ text: p.rwy05R ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
-          new TextRun({ text: "05R/23L", font: "Microsoft JhengHei", size: SZ_BODY })
+          new TextRun({ text: "跑道：05R/23L", font: "Microsoft JhengHei", size: SZ_BODY })
         ]
       });
-      const taxiwayPara = makePara(`滑行道：${p.taxiway || ""}`, { spacing: { before: 15, after: 15, line: 220 } });
-      const otherPara = makePara(`其他：${p.other || ""}`, { spacing: { before: 15, after: 15, line: 220 } });
 
-      // 巡檢結果：放大勾選方塊
+      // 滑行道：最前面有勾選框，有填寫即塗黑 ■
+      const taxiwayPara = new Paragraph({
+        spacing: { before: 15, after: 15, line: 220 },
+        children: [
+          new TextRun({ text: hasTaxiway ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
+          new TextRun({ text: `滑行道：${taxiwayVal}`, font: "Microsoft JhengHei", size: SZ_BODY })
+        ]
+      });
+
+      // 其他：最前面有勾選框，有填寫即塗黑 ■
+      const otherPara = new Paragraph({
+        spacing: { before: 15, after: 15, line: 220 },
+        children: [
+          new TextRun({ text: hasOther ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
+          new TextRun({ text: `其他：${otherVal}`, font: "Microsoft JhengHei", size: SZ_BODY })
+        ]
+      });
+
       const resultPara = new Paragraph({
         alignment: AlignmentType.CENTER,
         spacing: { before: 15, after: 15, line: 220 },
@@ -2029,7 +2053,7 @@ function buildDocxDocument(logData) {
     })
   ];
 
-  // ================= [第 1 面：正面外框主表] =================
+  // ================= [第 1 面：正面外框主表（鑰匙框與下方 1~4 項無分隔線）] =================
   const page1OuterTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
@@ -2037,26 +2061,13 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
-            margins: outerCellMargins,
-            borders: { top: thickBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
+            margins: { top: 75, bottom: 30, left: 110, right: 110 },
+            borders: { top: thickBorder, bottom: noneBorder, left: thickBorder, right: thickBorder },
             children: [
               makePara("接班例行檢核：", { run: { bold: true, size: SZ_HEAD } }),
               ...checklistParas,
               new Paragraph({ spacing: { before: 20, after: 0 }, children: [] }),
-              new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows }),
-              makePara("✓：數量正確。✗：數量有缺，請於備註說明(為鑰匙編號)；", { spacing: { before: 25, after: 10, line: 220 } }),
-              new Paragraph({
-                spacing: { before: 15, after: 20, line: 220 },
-                children: [
-                  new TextRun({ text: "備註：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true }),
-                  new TextRun({
-                    text: logData.keyRemark || "無",
-                    font: "Microsoft JhengHei",
-                    size: SZ_BODY,
-                    highlight: logData.keyRemark ? "yellow" : undefined
-                  })
-                ]
-              })
+              new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows })
             ]
           })
         ]
@@ -2064,8 +2075,8 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
-            margins: outerCellMargins,
-            borders: { top: thinBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
+            margins: { top: 30, bottom: 75, left: 110, right: 110 },
+            borders: { top: noneBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
             children: handoverParas
           })
         ]
@@ -2091,7 +2102,7 @@ function buildDocxDocument(logData) {
     ]
   });
 
-  // ================= [第 2 面：背面內容建構（對齊 1151127 原版全寬排版，防溢頁） =================
+  // ================= [第 2 面：背面內容建構] =================
   const civilLines = (logData.supervisorReport?.civil || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
   const powerLines = (logData.supervisorReport?.power || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
 
@@ -2114,7 +2125,6 @@ function buildDocxDocument(logData) {
   const openParas = (logData.events.open.length ? logData.events.open : [{ text: "無" }])
     .map((e, i) => makePara(logData.events.open.length ? `${i + 1}. ${e.text}` : "無", { spacing: { before: 10, after: 10, line: 215 } }));
 
-  // 依據背面文字總量動態計算最佳照片寬度，確保整頁穩穩落在第 2 面
   const totalBackTextLines = civilLines.length + powerLines.length + logData.events.closed.length + logData.events.open.length;
   const targetPhotoW = totalBackTextLines > 22 ? 132 : 155;
 
@@ -2179,8 +2189,8 @@ function buildDocxDocument(logData) {
     );
   }
 
-  // 簽名欄（完全對齊 1151127 原版：左右雙欄、單行緊湊高度，不浪費版面）
-  const signatureCellMargins = { top: 80, bottom: 420, left: 110, right: 110 };
+  // 簽名欄（完全還原為原本的「值班人員」與「接班人員」左右兩欄設計）
+  const signatureCellMargins = { top: 80, bottom: 450, left: 110, right: 110 };
 
   const page2OuterTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
@@ -2220,7 +2230,7 @@ function buildDocxDocument(logData) {
                         margins: signatureCellMargins,
                         borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: thinBorder },
                         children: [
-                          makePara("值班人員：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
+                          makePara("值班人員", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
                         ]
                       }),
                       new TableCell({
@@ -2228,7 +2238,7 @@ function buildDocxDocument(logData) {
                         margins: signatureCellMargins,
                         borders: { top: noneBorder, bottom: noneBorder, left: thinBorder, right: noneBorder },
                         children: [
-                          makePara("接班人員：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
+                          makePara("接班人員", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
                         ]
                       })
                     ]
