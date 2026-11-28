@@ -1,7 +1,7 @@
 // ============================================================================
 // === [模組 1] 全域設定與系統常數 (CONFIG) ===
 // 功能說明：集中管理 Firebase 金鑰、Google Apps Script 後端網址、公司網域限制、
-//          預設檢核清單與預設鑰匙清單，方便部署人員統一替換與維護。
+//          預設檢核清單、預設鑰匙清單、圓圈數字對照表與預設通報單位。
 // ============================================================================
 const CONFIG = {
   // 1. Firebase 專案設定（請替換為您的 Firebase 專案設定值）
@@ -15,7 +15,7 @@ const CONFIG = {
   },
 
   // 2. Google Apps Script (GAS) Web App 部署網址（負責 2FA 寄信與 Word 附件寄送）
-  GAS_WEB_APP_URL: "https://script.google.com/macros/s/AKfycbyDUACylCcrm7ekrI9VSO04vxO5Qm1W4zN70ySv5uslhTRF85E_OM5Uas5eZmYZdmA/exec",
+  GAS_WEB_APP_URL: "https://script.google.com/macros/s/YOUR_GAS_DEPLOYMENT_ID/exec",
 
   // 3. 內部員工信箱網域限制
   COMPANY_EMAIL_DOMAIN: "@taoyuan-airport.com",
@@ -23,7 +23,13 @@ const CONFIG = {
   // 4. 歷史資料保留建議天數
   RETENTION_DAYS: 30,
 
-  // 5. 接班例行檢核 6 項固定題目
+  // 5. 圓圈數字字元表（① ~ ⑳，供快捷插入與新增鑰匙自動編號）
+  CIRCLE_NUMBERS: ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳"],
+
+  // 6. 預設常用通報單位（管理員可於後台動態增刪覆寫）
+  DEFAULT_REPORT_UNITS: ["航務處", "OCC", "T2 OCC", "維護處", "防災中心", "資通處", "燈光值班"],
+
+  // 7. 接班例行檢核預設題目（支援後續動態增刪修改並延續）
   DEFAULT_CHECKLIST: [
     { id: "chk_1", label: "確認前一班未完成工項有無重大影響營運或營運受限，後續規劃安排及預計完成期限", hasNote: true, placeholder: "補充說明（選填）" },
     { id: "chk_2", label: "確認航機起降方向、能見度、天候及風向", hasNote: true, placeholder: "例：05L、RVR>8000、晴" },
@@ -33,7 +39,7 @@ const CONFIG = {
     { id: "chk_6", label: "確認前一班重要交接事項(含鑰匙)及未完成事項", hasNote: false }
   ],
 
-  // 6. 預設鑰匙點交清單（支援後續動態增刪修改並延續）
+  // 8. 預設鑰匙點交清單（支援後續動態增刪修改並延續）
   DEFAULT_KEYS: [
     { id: "k1", name: "①外燈區*2隻", status: "OK" },
     { id: "k2", name: "②05R APP鐵門*1隻", status: "OK" },
@@ -46,12 +52,15 @@ const CONFIG = {
     { id: "k9", name: "⑩訓練教室交誼廳*1隻", status: "OK" }
   ],
 
-  // 7. 預設常駐重要交接事項
-  DEFAULT_HANDOVER_NOTES:
-    "北登如設影響旅客及營運的事件，應請駐T3北登維護商第1時間暫處理(除非技術上無法處理)\n" +
-    "T3防災中心，新成立電話 03-3061840~3061844，共5支號碼皆可聯繫。\n" +
-    "電車停用巡迴巴士(巡巴)問題可聯繫廠商經理吳先生0931585205。\n" +
-    "有關與航警聯合巡檢作業：每日上午09：15L 航警會主動聯繫DC，並由DC帶領航警前往T3現場，若航警因勤務調整時間或出勤分隊，或有特殊情況，會主動連絡值班席協處。(03 3983516)"
+  // 9. 預設常駐重要交接事項（支援簡易富文本 HTML 排版）
+  DEFAULT_HANDOVER_HTML:
+    "<div>北登如設影響旅客及營運的事件，應請駐T3北登維護商第1時間暫處理(除非技術上無法處理)</div>" +
+    "<div>T3防災中心，新成立電話 03-3061840~3061844，共5支號碼皆可聯繫。</div>" +
+    "<div>電車停用巡迴巴士(巡巴)問題可聯繫廠商經理吳先生0931585205。</div>" +
+    "<div>有關與航警聯合巡檢作業：每日上午09：15L 航警會主動聯繫DC，並由DC帶領航警前往T3現場，若航警因勤務調整時間或出勤分隊，或有特殊情況，會主動連絡值班席協處。(03 3983516)</div>",
+
+  // 10. 預設當班巡檢紀錄標題括號說明
+  DEFAULT_PATROL_SUBTITLE: "(依實作記錄，建議至少加入跑道聯合巡場作巡檢，非每個時段都必須巡檢)"
 };
 
 // 初始化 Firebase
@@ -61,25 +70,27 @@ const db = firebase.firestore();
 
 // ============================================================================
 // === [模組 2] 全域狀態管理 ===
-// 功能說明：追蹤目前登入使用者資料、2FA 驗證狀態、目前檢視/編輯的日期班別與日誌物件。
+// 功能說明：追蹤目前登入使用者資料、2FA 驗證狀態、編輯模式旗標與動態清單。
 // ============================================================================
 let APP_STATE = {
-  currentUser: null,        // Firebase Auth User
-  userProfile: null,        // Firestore users 文件 ({ name, dept, role, status, email })
-  is2FAVerified: false,     // 是否已通過 4 位數 OTP 驗證
-  isEditMode: false,        // 是否處於可編輯狀態（須先選擇日期與班別）
-  isKeyListEditing: false,  // 是否開啟鑰匙清單增刪模式
-  currentDate: "",          // 格式 YYYY-MM-DD
-  currentShift: "日班",      // "日班" 或 "夜班"
-  currentLogData: null,     // 當前日誌完整資料物件
+  currentUser: null,            // Firebase Auth User
+  userProfile: null,            // Firestore users 文件 ({ name, dept, role, status, email })
+  is2FAVerified: false,         // 是否已通過 4 位數 OTP 驗證
+  isEditMode: false,            // 是否處於可編輯狀態
+  isChecklistEditing: false,    // 是否開啟檢核項目增刪改模式
+  isKeyListEditing: false,      // 是否開啟鑰匙清單增刪改模式
+  currentDate: "",              // 格式 YYYY-MM-DD
+  currentShift: "日班",          // "日班" 或 "夜班"
+  currentLogData: null,         // 當前日誌完整資料物件
+  reportUnits: [...CONFIG.DEFAULT_REPORT_UNITS], // 從後台讀取的常用通報單位
   calendarYear: new Date().getFullYear(),
-  calendarMonth: new Date().getMonth(), // 0-11
+  calendarMonth: new Date().getMonth(),
   selectedBatchIds: new Set()
 };
 
 // ============================================================================
 // === [模組 3] 工具函式與 UI 輔助 ===
-// 功能說明：顯示載入遮罩、民國年轉換、頁數估算與文字排版整理。
+// 功能說明：顯示載入遮罩、民國年轉換、HTML 純文字萃取與圓圈編號推算。
 // ============================================================================
 function showLoader(text = "系統處理中，請稍候...") {
   document.getElementById("loader-text").innerText = text;
@@ -112,7 +123,6 @@ function getShiftDocId(dateStr, shiftType) {
   return `${dateStr}_${code}`;
 }
 
-// 取得前一班的日期與班別
 function getPreviousShiftInfo(dateStr, shiftType) {
   if (shiftType === "夜班") {
     return { date: dateStr, shift: "日班" };
@@ -122,6 +132,36 @@ function getPreviousShiftInfo(dateStr, shiftType) {
     const prevDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     return { date: prevDate, shift: "夜班" };
   }
+}
+
+// 計算下一個可用的圓圈數字（例如目前最大到 ⑩，下一個回傳 ⑪）
+function getNextCircleNumber(keysArray) {
+  let maxIndex = -1;
+  (keysArray || []).forEach(k => {
+    CONFIG.CIRCLE_NUMBERS.forEach((sym, idx) => {
+      if (k.name && k.name.includes(sym) && idx > maxIndex) {
+        maxIndex = idx;
+      }
+    });
+  });
+  const nextIdx = Math.min(maxIndex + 1, CONFIG.CIRCLE_NUMBERS.length - 1);
+  return CONFIG.CIRCLE_NUMBERS[nextIdx];
+}
+
+// 將富文本 HTML 轉換為乾淨的純文字行陣列（供匯出 Word 使用）
+function htmlToPlainLines(html) {
+  if (!html) return [];
+  const temp = document.createElement("div");
+  temp.innerHTML = html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/div>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ");
+  return (temp.textContent || temp.innerText || "")
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(s => s.length > 0);
 }
 
 // ============================================================================
@@ -162,13 +202,11 @@ async function handleRegister(e) {
   const name = document.getElementById("reg-name").value.trim();
   const password = document.getElementById("reg-password").value;
 
-  // 1. 驗證信箱網域規則
   if (role === "staff" && !email.endsWith(CONFIG.COMPANY_EMAIL_DOMAIN)) {
     alert(`工程處人員註冊必須使用 ${CONFIG.COMPANY_EMAIL_DOMAIN} 信箱！`);
     return;
   }
 
-  // 2. 驗證密碼強度（大小寫英文 + 數字，至少 8 碼）
   const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
   if (!pwdRegex.test(password)) {
     alert("密碼強度不足！請設定至少 8 碼，且包含「大寫英文、小寫英文及數字」。");
@@ -177,7 +215,6 @@ async function handleRegister(e) {
 
   showLoader("正在建立帳號與檢查審核設定...");
   try {
-    // 檢查系統是否開啟「工程處信箱臨時免審核」
     let initialStatus = "pending";
     if (role === "staff" && email.endsWith(CONFIG.COMPANY_EMAIL_DOMAIN)) {
       const sysSnap = await db.collection("settings").doc("global").get();
@@ -186,17 +223,14 @@ async function handleRegister(e) {
       }
     }
 
-    // 建立 Firebase Authentication 帳號（密碼由 Firebase 加密託管，後台不可見）
     const cred = await auth.createUserWithEmailAndPassword(email, password);
-
-    // 寫入 Firestore 使用者基本資料
     await db.collection("users").doc(cred.user.uid).set({
       uid: cred.user.uid,
       email: email,
       name: name,
       dept: dept,
-      role: role,           // "staff" | "supervisor" | "admin"
-      status: initialStatus, // "pending" | "approved" | "rejected"
+      role: role,
+      status: initialStatus,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
 
@@ -244,7 +278,6 @@ async function handleLogin(e) {
     APP_STATE.userProfile = profile;
     APP_STATE.is2FAVerified = false;
 
-    // 呼叫 GAS 發送 4 位數 OTP
     await sendOTPToUser(email);
 
     hideLoader();
@@ -260,10 +293,7 @@ async function handleLogin(e) {
 async function sendOTPToUser(email) {
   const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
     method: "POST",
-    body: JSON.stringify({
-      action: "send_otp",
-      email: email
-    })
+    body: JSON.stringify({ action: "send_otp", email: email })
   });
   const data = await res.json();
   if (!data.success) {
@@ -307,7 +337,7 @@ async function handleVerifyOTP(e) {
 
     APP_STATE.is2FAVerified = true;
     document.getElementById("view-2fa").classList.add("hidden");
-    initAuthenticatedWorkspace();
+    await initAuthenticatedWorkspace();
   } catch (err) {
     hideLoader();
     alert("驗證過程發生錯誤：" + err.message);
@@ -316,18 +346,14 @@ async function handleVerifyOTP(e) {
 
 async function handleLogout() {
   await auth.signOut();
-  APP_STATE.currentUser = null;
-  APP_STATE.userProfile = null;
-  APP_STATE.is2FAVerified = false;
-  APP_STATE.isEditMode = false;
   location.reload();
 }
 
 // ============================================================================
 // === [模組 5] 登入後工作區初始化與權限路由 ===
-// 功能說明：依據使用者角色（admin / staff / supervisor）顯示對應導覽按鈕與預設頁面。
+// 功能說明：載入全域設定（含常用通報單位）、初始化圓圈數字快捷按鈕、依角色分流畫面。
 // ============================================================================
-function initAuthenticatedWorkspace() {
+async function initAuthenticatedWorkspace() {
   const p = APP_STATE.userProfile;
   const navPanel = document.getElementById("nav-user-panel");
   navPanel.classList.remove("hidden");
@@ -336,14 +362,16 @@ function initAuthenticatedWorkspace() {
   const roleLabel = p.role === "admin" ? "管理員" : (p.role === "supervisor" ? "監造單位" : "值班人員");
   document.getElementById("nav-user-badge").innerText = `${p.dept}｜${p.name} (${roleLabel})`;
 
-  // 預設日期設為今日
+  // 載入後台設定（常用通報單位清單）
+  await loadGlobalReportUnits();
+  renderCircleNumberToolbar();
+
   const today = getTodayStr();
   document.getElementById("select-shift-date").value = today;
   document.getElementById("sup-date").value = today;
   APP_STATE.currentDate = today;
 
   if (p.role === "supervisor") {
-    // 監造單位僅能進入「監造回報頁籤」，隱藏值班日誌與歷史月曆
     document.getElementById("btn-nav-log").classList.add("hidden");
     document.getElementById("btn-nav-history").classList.add("hidden");
     switchMainTab("supervisor");
@@ -352,9 +380,67 @@ function initAuthenticatedWorkspace() {
       document.getElementById("btn-nav-admin").classList.remove("hidden");
     }
     switchMainTab("log");
-    // 剛登入尚未選擇班別前，預設載入今日當班「唯讀」檢視
-    viewCurrentReadonly();
+    await viewCurrentReadonly();
   }
+}
+
+// 載入後台設定的常用通報單位清單
+async function loadGlobalReportUnits() {
+  try {
+    const sysSnap = await db.collection("settings").doc("global").get();
+    if (sysSnap.exists && Array.isArray(sysSnap.data().reportUnits) && sysSnap.data().reportUnits.length > 0) {
+      APP_STATE.reportUnits = sysSnap.data().reportUnits;
+    } else {
+      APP_STATE.reportUnits = [...CONFIG.DEFAULT_REPORT_UNITS];
+    }
+  } catch (e) {
+    APP_STATE.reportUnits = [...CONFIG.DEFAULT_REPORT_UNITS];
+  }
+  renderReportUnitDropdown();
+}
+
+function renderReportUnitDropdown() {
+  const sel = document.getElementById("evt-unit-select");
+  if (!sel) return;
+  sel.innerHTML = "";
+  APP_STATE.reportUnits.forEach(u => {
+    const opt = document.createElement("option");
+    opt.value = u;
+    opt.innerText = u;
+    sel.appendChild(opt);
+  });
+  const customOpt = document.createElement("option");
+  customOpt.value = "CUSTOM";
+  customOpt.innerText = "其他（手動輸入）";
+  sel.appendChild(customOpt);
+}
+
+// 渲染圓圈數字快捷插入按鈕（① ~ ⑳）
+function renderCircleNumberToolbar() {
+  const bar = document.getElementById("circle-num-toolbar");
+  if (!bar) return;
+  bar.innerHTML = "";
+  CONFIG.CIRCLE_NUMBERS.forEach(sym => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.innerText = sym;
+    btn.className = "px-1.5 py-0.5 text-xs bg-white hover:bg-amber-100 border border-slate-300 rounded font-bold text-slate-700 transition";
+    btn.onclick = () => insertCircleSymbolToRemark(sym);
+    bar.appendChild(btn);
+  });
+}
+
+function insertCircleSymbolToRemark(sym) {
+  const input = document.getElementById("key-remark");
+  if (input.disabled) return;
+  const start = input.selectionStart || input.value.length;
+  const end = input.selectionEnd || input.value.length;
+  const text = input.value;
+  input.value = text.substring(0, start) + sym + text.substring(end);
+  input.focus();
+  input.setSelectionRange(start + sym.length, start + sym.length);
+  APP_STATE.currentLogData.keyRemark = input.value;
+  updatePageCapacity();
 }
 
 function switchMainTab(tabName) {
@@ -386,8 +472,8 @@ function switchMainTab(tabName) {
 
 // ============================================================================
 // === [模組 6] 值班日誌資料載入、前班自動繼承與模式切換 ===
-// 功能說明：管理唯讀與編輯模式切換，當新建班別日誌時，自動抓取前一班的
-//          常駐交接事項、鑰匙清單結構與「未結案」臨時通報事件。
+// 功能說明：管理唯讀與編輯模式切換，新建班別時自動抓取前一班的檢核項目、
+//          鑰匙清單、常駐交接事項與「未結案」臨時通報事件。
 // ============================================================================
 async function viewCurrentReadonly() {
   const dateVal = document.getElementById("select-shift-date").value || getTodayStr();
@@ -410,22 +496,29 @@ async function enterEditShiftMode() {
 async function loadShiftLog(dateStr, shiftType, enableEdit) {
   APP_STATE.currentDate = dateStr;
   APP_STATE.currentShift = shiftType;
+  APP_STATE.isChecklistEditing = false;
+  APP_STATE.isKeyListEditing = false;
   const docId = getShiftDocId(dateStr, shiftType);
 
   showLoader(`正在載入 ${formatROCDate(dateStr)} ${shiftType} 日誌...`);
   try {
     const docSnap = await db.collection("duty_logs").doc(docId).get();
-    // 同時檢查監造回報集合是否有最新內容
     const supSnap = await db.collection("supervisor_reports").doc(docId).get();
 
     if (docSnap.exists) {
       APP_STATE.currentLogData = docSnap.data();
+      // 向下相容舊資料結構補齊
+      if (!APP_STATE.currentLogData.patrolSubtitle) {
+        APP_STATE.currentLogData.patrolSubtitle = CONFIG.DEFAULT_PATROL_SUBTITLE;
+      }
+      if (!APP_STATE.currentLogData.handoverHtml && APP_STATE.currentLogData.handoverNotes) {
+        APP_STATE.currentLogData.handoverHtml = APP_STATE.currentLogData.handoverNotes
+          .split(/\r?\n/).map(l => `<div>${escapeHtml(l)}</div>`).join("");
+      }
     } else {
-      // 若本班尚無資料，建立新範本並自動帶入前一班資訊
       APP_STATE.currentLogData = await buildNewLogFromPrevious(dateStr, shiftType);
     }
 
-    // 若監造單位已在監造頁籤填報，同步帶入空側監造回報區塊
     if (supSnap.exists) {
       const supData = supSnap.data();
       APP_STATE.currentLogData.supervisorReport = {
@@ -449,23 +542,48 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
   const prevDocId = getShiftDocId(prev.date, prev.shift);
   const prevSnap = await db.collection("duty_logs").doc(prevDocId).get();
 
-  let inheritedChecklist = CONFIG.DEFAULT_CHECKLIST.map(c => ({ id: c.id, checked: true, note: "" }));
+  let inheritedChecklist = CONFIG.DEFAULT_CHECKLIST.map(c => ({
+    id: c.id,
+    label: c.label,
+    hasNote: c.hasNote,
+    placeholder: c.placeholder || "補充說明（選填）",
+    checked: true,
+    note: ""
+  }));
   let inheritedKeys = JSON.parse(JSON.stringify(CONFIG.DEFAULT_KEYS));
   let inheritedKeyRemark = "";
-  let inheritedHandover = CONFIG.DEFAULT_HANDOVER_NOTES;
+  let inheritedHandoverHtml = CONFIG.DEFAULT_HANDOVER_HTML;
+  let inheritedPatrolSubtitle = CONFIG.DEFAULT_PATROL_SUBTITLE;
   let inheritedOpenEvents = [];
 
   if (prevSnap.exists) {
     const pData = prevSnap.data();
-    if (pData.checklist) inheritedChecklist = JSON.parse(JSON.stringify(pData.checklist));
-    // 繼承前一班動態修改後的鑰匙清單與狀態
+    // 繼承前一班動態修改後的檢核項目文字與勾選狀態
+    if (pData.checklist && Array.isArray(pData.checklist)) {
+      inheritedChecklist = pData.checklist.map((item, idx) => {
+        const fallbackMeta = CONFIG.DEFAULT_CHECKLIST[idx] || {};
+        return {
+          id: item.id || `chk_${Date.now()}_${idx}`,
+          label: item.label || fallbackMeta.label || "",
+          hasNote: item.hasNote !== undefined ? item.hasNote : (fallbackMeta.hasNote || false),
+          placeholder: item.placeholder || fallbackMeta.placeholder || "補充說明（選填）",
+          checked: item.checked !== undefined ? item.checked : true,
+          note: item.note || ""
+        };
+      });
+    }
     if (pData.keys && Array.isArray(pData.keys)) {
       inheritedKeys = JSON.parse(JSON.stringify(pData.keys));
     }
     if (pData.keyRemark) inheritedKeyRemark = pData.keyRemark;
-    if (pData.handoverNotes) inheritedHandover = pData.handoverNotes;
+    if (pData.handoverHtml) {
+      inheritedHandoverHtml = pData.handoverHtml;
+    } else if (pData.handoverNotes) {
+      inheritedHandoverHtml = pData.handoverNotes.split(/\r?\n/).map(l => `<div>${escapeHtml(l)}</div>`).join("");
+    }
+    if (pData.patrolSubtitle) inheritedPatrolSubtitle = pData.patrolSubtitle;
 
-    // 繼承前一班「未結案」事件並自動加上 (續前班)
+    // 僅自動帶入前一班「未結案」事件並加上 (續前班)；前一班「已結案」不帶入
     if (pData.events && Array.isArray(pData.events.open)) {
       inheritedOpenEvents = pData.events.open.map(evt => {
         const text = evt.text.startsWith("(續前班)") ? evt.text : `(續前班)${evt.text}`;
@@ -484,7 +602,8 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
     checklist: inheritedChecklist,
     keys: inheritedKeys,
     keyRemark: inheritedKeyRemark,
-    handoverNotes: inheritedHandover,
+    handoverHtml: inheritedHandoverHtml,
+    patrolSubtitle: inheritedPatrolSubtitle,
     patrol: timeSlots.map(slot => ({
       timeSlot: slot,
       rwy05L: false,
@@ -508,13 +627,14 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
 }
 
 async function loadPreviousShiftData() {
-  if (!confirm("確定要重新從前一班帶入「檢核狀態、鑰匙清單、常駐交接事項與未結案事件」嗎？這將覆蓋目前尚未儲存的上述欄位。")) return;
+  if (!confirm("確定要重新從前一班帶入「檢核項目、鑰匙清單、常駐交接事項與未結案事件」嗎？這將覆蓋目前尚未儲存的上述欄位。")) return;
   showLoader("正在讀取前一班資料...");
   const freshData = await buildNewLogFromPrevious(APP_STATE.currentDate, APP_STATE.currentShift);
   APP_STATE.currentLogData.checklist = freshData.checklist;
   APP_STATE.currentLogData.keys = freshData.keys;
   APP_STATE.currentLogData.keyRemark = freshData.keyRemark;
-  APP_STATE.currentLogData.handoverNotes = freshData.handoverNotes;
+  APP_STATE.currentLogData.handoverHtml = freshData.handoverHtml;
+  APP_STATE.currentLogData.patrolSubtitle = freshData.patrolSubtitle;
   APP_STATE.currentLogData.events.open = freshData.events.open;
   renderLogEditorUI(true);
   hideLoader();
@@ -522,15 +642,14 @@ async function loadPreviousShiftData() {
 
 // ============================================================================
 // === [模組 7] 日誌五大區塊渲染與互動邏輯 ===
-// 功能說明：渲染檢核表、動態鑰匙點交表格（支援增刪項目）、巡檢時段、
-//          監造回報自動排版、臨時通報事件句型串接與結案轉移。
+// 功能說明：渲染可編輯檢核表、動態鑰匙點交表格（✓ / ✗ 與自動圓圈編號）、
+//          富文本常駐交接事項、可編輯說明之巡檢時段、監造回報與臨時通報事件。
 // ============================================================================
 function renderLogEditorUI(enableEdit) {
   const data = APP_STATE.currentLogData;
   document.getElementById("log-document-title").innerText =
     `桃園國際機場公司工程處值班日誌 (${formatROCDate(data.date)} ${data.shift})`;
 
-  // 更新模式指示標籤與按鈕顯示
   const modeBadge = document.getElementById("mode-indicator");
   if (enableEdit) {
     modeBadge.className = "px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800";
@@ -542,31 +661,13 @@ function renderLogEditorUI(enableEdit) {
     modeBadge.innerText = "唯讀瀏覽模式（請按「進入填報」以修改內容）";
     document.getElementById("btn-save-log").classList.add("hidden");
     document.querySelectorAll(".edit-only-btn").forEach(el => el.classList.add("hidden"));
+    document.getElementById("chk-add-bar").classList.add("hidden");
+    document.getElementById("key-add-bar").classList.add("hidden");
+    document.getElementById("patrol-subtitle-edit-bar").classList.add("hidden");
   }
 
-  // 1. 渲染 6 項例行檢核
-  const chkContainer = document.getElementById("checklist-container");
-  chkContainer.innerHTML = "";
-  CONFIG.DEFAULT_CHECKLIST.forEach((meta, idx) => {
-    const saved = data.checklist[idx] || { id: meta.id, checked: true, note: "" };
-    const row = document.createElement("div");
-    row.className = "flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-2.5 rounded border border-slate-200";
-    row.innerHTML = `
-      <label class="flex items-start gap-2 text-sm font-medium text-slate-800 flex-1 cursor-pointer">
-        <input type="checkbox" ${saved.checked ? "checked" : ""} ${!enableEdit ? "disabled" : ""}
-          onchange="APP_STATE.currentLogData.checklist[${idx}].checked = this.checked"
-          class="mt-1 w-4 h-4 text-sky-600 rounded" />
-        <span>${meta.label}</span>
-      </label>
-      ${meta.hasNote ? `
-        <input type="text" value="${escapeHtml(saved.note || "")}" ${!enableEdit ? "disabled" : ""}
-          placeholder="${meta.placeholder}"
-          oninput="APP_STATE.currentLogData.checklist[${idx}].note = this.value; updatePageCapacity();"
-          class="sm:w-72 px-2.5 py-1 text-xs border rounded bg-slate-50" />
-      ` : ""}
-    `;
-    chkContainer.appendChild(row);
-  });
+  // 1. 渲染可動態編輯的接班例行檢核項目
+  renderChecklistItems(enableEdit);
 
   // 2. 渲染可動態編輯的鑰匙點交表格
   renderKeysGrid(enableEdit);
@@ -575,14 +676,19 @@ function renderLogEditorUI(enableEdit) {
   keyRemarkInput.disabled = !enableEdit;
   keyRemarkInput.oninput = (e) => { data.keyRemark = e.target.value; updatePageCapacity(); };
 
-  // 3. 渲染常駐交接事項（預設鎖定防誤觸，需點解鎖才能編修）
-  const handoverEl = document.getElementById("handover-notes");
-  handoverEl.value = data.handoverNotes || "";
-  handoverEl.readOnly = true;
+  // 3. 渲染常駐交接事項（富文本編輯器，預設鎖定防誤觸）
+  const handoverEl = document.getElementById("handover-editor");
+  handoverEl.innerHTML = data.handoverHtml || CONFIG.DEFAULT_HANDOVER_HTML;
+  handoverEl.contentEditable = "false";
   handoverEl.classList.add("bg-slate-100");
-  handoverEl.oninput = (e) => { data.handoverNotes = e.target.value; updatePageCapacity(); };
+  document.getElementById("handover-toolbar").classList.add("hidden");
+  document.getElementById("btn-unlock-handover").innerHTML = '<i class="fa-solid fa-lock mr-1"></i>解鎖編輯常駐事項';
 
-  // 4. 渲染當班巡檢紀錄
+  // 4. 渲染當班巡檢紀錄與標題括號說明
+  const subText = data.patrolSubtitle || CONFIG.DEFAULT_PATROL_SUBTITLE;
+  document.getElementById("patrol-subtitle-display").innerText = subText;
+  document.getElementById("patrol-subtitle-input").value = subText;
+
   const patrolContainer = document.getElementById("patrol-rows-container");
   patrolContainer.innerHTML = "";
   data.patrol.forEach((slotObj, idx) => {
@@ -664,11 +770,94 @@ function renderLogEditorUI(enableEdit) {
   updatePageCapacity();
 }
 
-// 鑰匙清單動態渲染與增刪改邏輯
+// --- 檢核項目動態增刪改 ---
+function renderChecklistItems(enableEdit) {
+  const chkContainer = document.getElementById("checklist-container");
+  chkContainer.innerHTML = "";
+  const list = APP_STATE.currentLogData.checklist || [];
+
+  list.forEach((item, idx) => {
+    const row = document.createElement("div");
+    row.className = "flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-2.5 rounded border border-slate-200";
+
+    if (APP_STATE.isChecklistEditing && enableEdit) {
+      row.innerHTML = `
+        <input type="text" value="${escapeHtml(item.label)}"
+          onchange="APP_STATE.currentLogData.checklist[${idx}].label = this.value"
+          class="flex-1 px-2.5 py-1 text-sm border rounded bg-amber-50/40 font-medium" />
+        <label class="inline-flex items-center gap-1 text-xs text-slate-600 whitespace-nowrap">
+          <input type="checkbox" ${item.hasNote ? "checked" : ""}
+            onchange="APP_STATE.currentLogData.checklist[${idx}].hasNote = this.checked" class="w-3.5 h-3.5" />
+          <span>補充欄</span>
+        </label>
+        <button type="button" onclick="removeChecklistItem(${idx})" class="text-rose-600 hover:text-rose-800 px-2 py-1 text-xs font-bold" title="刪除此檢核項">
+          <i class="fa-solid fa-trash-can"></i> 刪除
+        </button>
+      `;
+    } else {
+      row.innerHTML = `
+        <label class="flex items-start gap-2 text-sm font-medium text-slate-800 flex-1 cursor-pointer">
+          <input type="checkbox" ${item.checked ? "checked" : ""} ${!enableEdit ? "disabled" : ""}
+            onchange="APP_STATE.currentLogData.checklist[${idx}].checked = this.checked"
+            class="mt-1 w-4 h-4 text-sky-600 rounded" />
+          <span>${escapeHtml(item.label)}</span>
+        </label>
+        ${item.hasNote ? `
+          <input type="text" value="${escapeHtml(item.note || "")}" ${!enableEdit ? "disabled" : ""}
+            placeholder="${escapeHtml(item.placeholder || "補充說明（選填）")}"
+            oninput="APP_STATE.currentLogData.checklist[${idx}].note = this.value; updatePageCapacity();"
+            class="sm:w-72 px-2.5 py-1 text-xs border rounded bg-slate-50" />
+        ` : ""}
+      `;
+    }
+    chkContainer.appendChild(row);
+  });
+}
+
+function toggleChecklistEditMode() {
+  APP_STATE.isChecklistEditing = !APP_STATE.isChecklistEditing;
+  document.getElementById("chk-add-bar").classList.toggle("hidden", !APP_STATE.isChecklistEditing);
+  const btn = document.getElementById("btn-toggle-chk-edit");
+  btn.innerHTML = APP_STATE.isChecklistEditing
+    ? '<i class="fa-solid fa-check mr-1"></i>完成檢核項目編輯'
+    : '<i class="fa-solid fa-pen-to-square mr-1"></i>編輯檢核項目（增刪改）';
+  renderChecklistItems(true);
+}
+
+function addChecklistItem() {
+  const input = document.getElementById("new-chk-label");
+  const label = input.value.trim();
+  if (!label) return;
+  const hasNote = document.getElementById("new-chk-hasnote").checked;
+  APP_STATE.currentLogData.checklist.push({
+    id: "chk_" + Date.now(),
+    label: label,
+    hasNote: hasNote,
+    placeholder: "補充說明（選填）",
+    checked: true,
+    note: ""
+  });
+  input.value = "";
+  renderChecklistItems(true);
+  updatePageCapacity();
+}
+
+function removeChecklistItem(idx) {
+  if (!confirm("確定要刪除此項接班例行檢核嗎？")) return;
+  APP_STATE.currentLogData.checklist.splice(idx, 1);
+  renderChecklistItems(true);
+  updatePageCapacity();
+}
+
+// --- 鑰匙清單動態渲染與增刪改邏輯（使用通用 ✓ 與 ✗，並自動加上圓圈編號） ---
 function renderKeysGrid(enableEdit) {
   const grid = document.getElementById("keys-grid");
   grid.innerHTML = "";
   const keys = APP_STATE.currentLogData.keys || [];
+
+  // 更新新增列的下一個圓圈編號預覽
+  const nextSymEl = document.getElementById("next-key-circle-preview");
+  if (nextSymEl) nextSymEl.innerText = getNextCircleNumber(keys);
 
   keys.forEach((k, idx) => {
     const isOk = k.status === "OK";
@@ -676,7 +865,6 @@ function renderKeysGrid(enableEdit) {
     card.className = `p-2.5 rounded-lg border flex items-center justify-between gap-2 ${isOk ? "bg-white border-slate-200" : "bg-rose-50 border-rose-300"}`;
 
     if (APP_STATE.isKeyListEditing && enableEdit) {
-      // 清單架構編輯模式（可改名、刪除）
       card.innerHTML = `
         <input type="text" value="${escapeHtml(k.name)}"
           onchange="APP_STATE.currentLogData.keys[${idx}].name = this.value"
@@ -686,17 +874,16 @@ function renderKeysGrid(enableEdit) {
         </button>
       `;
     } else {
-      // 一般點交模式（一鍵切換  / ）
       card.innerHTML = `
         <span class="text-xs font-semibold text-slate-800 leading-snug">${escapeHtml(k.name)}</span>
         <button type="button" ${!enableEdit ? "disabled" : ""}
           onclick="toggleKeyStatus(${idx})"
-          class="shrink-0 w-9 h-8 rounded font-bold text-sm border transition ${
+          class="shrink-0 w-9 h-8 rounded font-extrabold text-base border transition ${
             isOk
               ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
               : "bg-rose-600 text-white border-rose-600"
           }">
-          ${isOk ? "" : ""}
+          ${isOk ? "✓" : "✗"}
         </button>
       `;
     }
@@ -725,11 +912,19 @@ function toggleKeyListEditMode() {
 
 function addKeyItem() {
   const input = document.getElementById("new-key-name");
-  const name = input.value.trim();
-  if (!name) return;
+  let rawName = input.value.trim();
+  if (!rawName) return;
+
+  // 若使用者未自行輸入圓圈編號，自動補上下一個圓圈編號
+  const hasCircle = CONFIG.CIRCLE_NUMBERS.some(sym => rawName.startsWith(sym));
+  if (!hasCircle) {
+    const autoSym = getNextCircleNumber(APP_STATE.currentLogData.keys);
+    rawName = `${autoSym}${rawName}`;
+  }
+
   APP_STATE.currentLogData.keys.push({
     id: "k_" + Date.now(),
-    name: name,
+    name: rawName,
     status: "OK"
   });
   input.value = "";
@@ -744,15 +939,42 @@ function removeKeyItem(idx) {
   updatePageCapacity();
 }
 
+// --- 常駐重要交接事項（簡易富文本編輯器控制） ---
 function toggleHandoverEdit() {
-  const el = document.getElementById("handover-notes");
-  const isLocked = el.readOnly;
-  el.readOnly = !isLocked;
+  const el = document.getElementById("handover-editor");
+  const toolbar = document.getElementById("handover-toolbar");
+  const isLocked = el.contentEditable !== "true";
+
+  el.contentEditable = isLocked ? "true" : "false";
   el.classList.toggle("bg-slate-100", !isLocked);
-  el.classList.toggle("bg-white", isLocked);
+  toolbar.classList.toggle("hidden", !isLocked);
+
   document.getElementById("btn-unlock-handover").innerHTML = isLocked
     ? '<i class="fa-solid fa-lock-open mr-1"></i>鎖定常駐事項'
     : '<i class="fa-solid fa-lock mr-1"></i>解鎖編輯常駐事項';
+  if (isLocked) el.focus();
+}
+
+function execRichCmd(command, value = null) {
+  document.execCommand(command, false, value);
+  syncHandoverContent();
+}
+
+function syncHandoverContent() {
+  const el = document.getElementById("handover-editor");
+  APP_STATE.currentLogData.handoverHtml = el.innerHTML;
+  updatePageCapacity();
+}
+
+// --- 當班巡檢標題括號文字編輯 ---
+function togglePatrolSubtitleEdit() {
+  const bar = document.getElementById("patrol-subtitle-edit-bar");
+  bar.classList.toggle("hidden");
+}
+
+function updatePatrolSubtitle(val) {
+  APP_STATE.currentLogData.patrolSubtitle = val;
+  document.getElementById("patrol-subtitle-display").innerText = val;
 }
 
 function setPatrolResult(idx, res) {
@@ -798,7 +1020,6 @@ function addIncidentEvent() {
     return;
   }
 
-  // 自動於本地時間後方補上 L 並組裝成標準句子
   const timeWithL = `${timeRaw}L`;
   const sentence = `${datePart} ${timeWithL}，${unitPart}通報，${descPart}${statusPart ? "，" + statusPart : ""}。`;
 
@@ -807,7 +1028,6 @@ function addIncidentEvent() {
     text: sentence
   });
 
-  // 清空部分欄位
   document.getElementById("evt-desc").value = "";
   document.getElementById("evt-status").value = "";
   renderIncidentEvents(true);
@@ -869,7 +1089,6 @@ function renderIncidentEvents(enableEdit) {
 
 function moveEventToClosed(idx) {
   const [item] = APP_STATE.currentLogData.events.open.splice(idx, 1);
-  // 移除 (續前班) 前綴以便歸檔至當班已結案
   item.text = item.text.replace(/^\(續前班\)\s*/, "");
   APP_STATE.currentLogData.events.closed.push(item);
   renderIncidentEvents(true);
@@ -885,8 +1104,7 @@ function deleteEvent(category, idx) {
 
 // ============================================================================
 // === [模組 8] 儲存值班日誌與監造回報雙向同步 ===
-// 功能說明：儲存值班日誌至 Firestore，並將空側監造回報區塊同步更新回
-//          supervisor_reports 集合，確保雙方資料一致且留存最後編修人紀錄。
+// 功能說明：儲存值班日誌至 Firestore，並同步更新回 supervisor_reports 集合。
 // ============================================================================
 async function saveDutyLog() {
   if (!APP_STATE.isEditMode) return;
@@ -900,7 +1118,6 @@ async function saveDutyLog() {
 
     await db.collection("duty_logs").doc(docId).set(data);
 
-    // 雙向同步回監造回報集合
     await db.collection("supervisor_reports").doc(docId).set({
       date: data.date,
       shift: data.shift,
@@ -972,7 +1189,6 @@ async function saveSupervisorReport() {
 
     await db.collection("supervisor_reports").doc(docId).set(payload, { merge: true });
 
-    // 若對應的值班日誌已存在，直接同步更新該日誌的監造回報欄位
     const logRef = db.collection("duty_logs").doc(docId);
     const logSnap = await logRef.get();
     if (logSnap.exists) {
@@ -995,20 +1211,20 @@ async function saveSupervisorReport() {
 
 // ============================================================================
 // === [模組 9] A4 雙面列印頁數估算與 Word (.docx) 匯出 / 寄信 ===
-// 功能說明：使用 docx.js 動態生成標準 Word 文件，採微軟正黑體、窄邊界 1.27cm，
-//          將內容精準控制在 1 張 A4 雙面（2 頁）內，支援本地下載與 GAS 寄信。
+// 功能說明：使用 docx.js 動態生成標準 Word 文件，採用通用 ✓ / ✗ 符號避免方塊亂碼，
+//          並包含可編輯之巡檢括號說明與富文本交接事項排版。
 // ============================================================================
 function updatePageCapacity() {
   if (!APP_STATE.currentLogData) return;
   const d = APP_STATE.currentLogData;
+  const handoverPlain = htmlToPlainLines(d.handoverHtml).join("\n");
   const totalChars =
-    (d.handoverNotes || "").length +
+    handoverPlain.length +
     (d.supervisorReport?.civil || "").length +
     (d.supervisorReport?.power || "").length +
     d.events.closed.reduce((acc, e) => acc + e.text.length, 0) +
     d.events.open.reduce((acc, e) => acc + e.text.length, 0);
 
-  // 經驗公式：窄邊界 9.5pt 字型下，一張 A4 雙面約可容納 2,100 中文字元
   const estPages = Math.max(1.0, (totalChars / 1150) + 0.75);
   const pct = Math.min(100, Math.round((estPages / 2.0) * 100));
 
@@ -1032,9 +1248,9 @@ function updatePageCapacity() {
 }
 
 function buildDocxDocument(logData) {
-  const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType, BorderStyle } = window.docx;
+  const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType } = window.docx;
 
-  const fontStyle = { font: "Microsoft JhengHei", size: 18 }; // 9pt (18 half-points)
+  const fontStyle = { font: "Microsoft JhengHei", size: 18 };
   const boldTitleStyle = { font: "Microsoft JhengHei", size: 22, bold: true };
   const sectionHeaderStyle = { font: "Microsoft JhengHei", size: 19, bold: true };
 
@@ -1044,7 +1260,7 @@ function buildDocxDocument(logData) {
     children: [new TextRun({ text: String(text || ""), ...fontStyle, ...(options.run || {}) })]
   });
 
-  // 動態建立鑰匙點交表格（每列 4 組「鑰匙名稱 | 狀態」）
+  // 動態建立鑰匙點交表格（使用標準 ✓ 與 ✗ 符號）
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -1052,12 +1268,15 @@ function buildDocxDocument(logData) {
     for (let j = 0; j < 4; j++) {
       const k = keys[i + j];
       cells.push(new TableCell({
-        width: { size: 18, type: WidthType.PERCENTAGE },
+        width: { size: 19, type: WidthType.PERCENTAGE },
         children: [makePara(k ? k.name : "")]
       }));
       cells.push(new TableCell({
-        width: { size: 7, type: WidthType.PERCENTAGE },
-        children: [makePara(k ? (k.status === "OK" ? "" : "") : "", { alignment: AlignmentType.CENTER })]
+        width: { size: 6, type: WidthType.PERCENTAGE },
+        children: [makePara(k ? (k.status === "OK" ? "✓" : "✗") : "", {
+          alignment: AlignmentType.CENTER,
+          run: { bold: true }
+        })]
       }));
     }
     keyRows.push(new TableRow({ children: cells }));
@@ -1084,13 +1303,16 @@ function buildDocxDocument(logData) {
     })
   ];
 
-  // 檢核項目段落
-  const checklistParas = CONFIG.DEFAULT_CHECKLIST.map((meta, idx) => {
-    const saved = logData.checklist[idx] || { checked: true, note: "" };
-    const box = saved.checked ? "■" : "□";
-    const noteStr = saved.note ? `  【${saved.note}】` : "";
-    return makePara(`${box} ${meta.label}${noteStr}`);
+  // 檢核項目段落（使用動態編輯後的標題）
+  const checklistParas = (logData.checklist || []).map((item) => {
+    const box = item.checked ? "■" : "□";
+    const noteStr = item.note ? `  【${item.note}】` : "";
+    return makePara(`${box} ${item.label}${noteStr}`);
   });
+
+  // 常駐交接事項段落
+  const handoverLines = htmlToPlainLines(logData.handoverHtml);
+  const handoverParas = handoverLines.map(line => makePara(line));
 
   // 臨時通報事件段落
   const closedParas = (logData.events.closed.length ? logData.events.closed : [{ text: "無" }])
@@ -1098,11 +1320,13 @@ function buildDocxDocument(logData) {
   const openParas = (logData.events.open.length ? logData.events.open : [{ text: "無" }])
     .map((e, i) => makePara(logData.events.open.length ? `${i + 1}. ${e.text}` : "無"));
 
+  const patrolSub = logData.patrolSubtitle || CONFIG.DEFAULT_PATROL_SUBTITLE;
+
   const doc = new Document({
     sections: [{
       properties: {
         page: {
-          margin: { top: 720, right: 720, bottom: 720, left: 720 } // 720 twips = 0.5 inch = 1.27 cm 窄邊界
+          margin: { top: 720, right: 720, bottom: 720, left: 720 }
         }
       },
       children: [
@@ -1113,10 +1337,10 @@ function buildDocxDocument(logData) {
         makePara("接班例行檢核：", { run: sectionHeaderStyle }),
         ...checklistParas,
         new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows }),
-        makePara(`：數量正確。：數量有缺，請於備註說明 ｜ 備註：${logData.keyRemark || "無"}`),
-        ...(logData.handoverNotes || "").split(/\r?\n/).map(line => makePara(line)),
+        makePara(`✓：數量正確。✗：數量有缺，請於備註說明 ｜ 備註：${logData.keyRemark || "無"}`),
+        ...handoverParas,
 
-        makePara("當班巡檢紀錄：", { run: sectionHeaderStyle, spacing: { before: 80, after: 20 } }),
+        makePara(`當班巡檢紀錄${patrolSub}：`, { run: sectionHeaderStyle, spacing: { before: 80, after: 20 } }),
         new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: patrolRows }),
         makePara(`異常說明：${logData.patrolAbnormalNote || "無"}`),
 
@@ -1224,13 +1448,12 @@ function blobToBase64(blob) {
 // ============================================================================
 async function renderHistoryCalendar() {
   const year = APP_STATE.calendarYear;
-  const month = APP_STATE.calendarMonth; // 0-11
+  const month = APP_STATE.calendarMonth;
   document.getElementById("calendar-month-label").innerText = `${year} 年 ${month + 1} 月`;
 
   const firstDay = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-  // 查詢該月份已存檔之日誌清單
   const startStr = `${year}-${String(month + 1).padStart(2, "0")}-01`;
   const endStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`;
 
@@ -1250,7 +1473,6 @@ async function renderHistoryCalendar() {
   const grid = document.getElementById("calendar-grid");
   grid.innerHTML = "";
 
-  // 前置空白格
   for (let i = 0; i < firstDay; i++) {
     grid.innerHTML += `<div class="calendar-cell bg-slate-50 rounded border border-slate-100"></div>`;
   }
@@ -1339,8 +1561,8 @@ async function batchExportSelected() {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制 ===
-// 功能說明：審核註冊人員、控制工程處信箱臨時免審核開關、指派/移除管理員權限。
+// === [模組 11] 管理員後台控制（含常用通報單位設定） ===
+// 功能說明：審核註冊人員、控制臨時免審核開關、指派管理員與管理常用通報單位清單。
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
@@ -1348,6 +1570,11 @@ async function loadAdminDashboard() {
     const sysSnap = await db.collection("settings").doc("global").get();
     document.getElementById("toggle-auto-approve").checked =
       sysSnap.exists && sysSnap.data().autoApproveStaff === true;
+
+    if (sysSnap.exists && Array.isArray(sysSnap.data().reportUnits) && sysSnap.data().reportUnits.length > 0) {
+      APP_STATE.reportUnits = sysSnap.data().reportUnits;
+    }
+    renderAdminUnitsList();
 
     const usersSnap = await db.collection("users").orderBy("createdAt", "desc").get();
     const tbody = document.getElementById("admin-users-tbody");
@@ -1383,6 +1610,55 @@ async function loadAdminDashboard() {
   } catch (err) {
     hideLoader();
     alert("載入管理後台失敗：" + err.message);
+  }
+}
+
+function renderAdminUnitsList() {
+  const container = document.getElementById("admin-units-list");
+  if (!container) return;
+  container.innerHTML = "";
+  APP_STATE.reportUnits.forEach((unit, idx) => {
+    const tag = document.createElement("span");
+    tag.className = "inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white border border-slate-300 text-slate-700 shadow-sm";
+    tag.innerHTML = `
+      <span>${escapeHtml(unit)}</span>
+      <button type="button" onclick="adminRemoveReportUnit(${idx})" class="text-rose-500 hover:text-rose-700" title="移除此單位">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    `;
+    container.appendChild(tag);
+  });
+}
+
+async function adminAddReportUnit() {
+  const input = document.getElementById("admin-new-unit-input");
+  const val = input.value.trim();
+  if (!val) return;
+  if (APP_STATE.reportUnits.includes(val)) {
+    alert("此通報單位已存在清單中！");
+    return;
+  }
+  APP_STATE.reportUnits.push(val);
+  input.value = "";
+  await saveReportUnitsToFirestore();
+}
+
+async function adminRemoveReportUnit(idx) {
+  if (!confirm(`確定要移除「${APP_STATE.reportUnits[idx]}」嗎？`)) return;
+  APP_STATE.reportUnits.splice(idx, 1);
+  await saveReportUnitsToFirestore();
+}
+
+async function saveReportUnitsToFirestore() {
+  showLoader("更新常用通報單位清單...");
+  try {
+    await db.collection("settings").doc("global").set({ reportUnits: APP_STATE.reportUnits }, { merge: true });
+    renderAdminUnitsList();
+    renderReportUnitDropdown();
+    hideLoader();
+  } catch (err) {
+    hideLoader();
+    alert("更新失敗：" + err.message);
   }
 }
 
