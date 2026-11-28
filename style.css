@@ -6,6 +6,14 @@ body {
   font-family: "Microsoft JhengHei", "微軟正黑體", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
+/* 圓圈數字專用字體，解決 ⑪~⑳ 模糊問題 */
+.circle-num-btn {
+  font-family: "Segoe UI Symbol", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+  font-size: 15px;
+  line-height: 1.2;
+  -webkit-font-smoothing: antialiased;
+}
+
 /* 唯讀模式下的輸入框視覺區隔 */
 input:disabled,
 textarea:disabled,
@@ -16,7 +24,7 @@ select:disabled {
   border-color: #e2e8f0;
 }
 
-/* 簡易富文本編輯器樣式（常駐重要交接事項） */
+/* 富文本編輯器樣式（常駐重要交接事項） */
 .rich-editor ul {
   list-style-type: disc;
   padding-left: 1.5rem;
