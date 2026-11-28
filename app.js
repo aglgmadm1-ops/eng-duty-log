@@ -28,7 +28,7 @@ let APP_STATE = {
   currentShift: "日班",
   currentLogData: null,
   pendingAiEvents: null,
-  sharedGeminiApiKey: FALLBACK_SHARED_GEMINI_KEY, // 登入後自動從 Firestore settings/global 同步
+  sharedGeminiApiKey: FALLBACK_SHARED_GEMINI_KEY,
   reportUnits: [...CONFIG.DEFAULT_REPORT_UNITS],
   calendarYear: new Date().getFullYear(),
   calendarMonth: new Date().getMonth(),
@@ -408,7 +408,6 @@ async function initAuthenticatedWorkspace() {
   }
 }
 
-// 讀取 Firestore settings/global（含共用 Gemini API Key 與常用通報單位）
 async function loadGlobalSettings() {
   try {
     const sysRef = db.collection("settings").doc("global");
@@ -421,7 +420,6 @@ async function loadGlobalSettings() {
       if (data.geminiApiKey && data.geminiApiKey.trim()) {
         APP_STATE.sharedGeminiApiKey = data.geminiApiKey.trim();
       } else if (APP_STATE.userProfile?.role === "admin") {
-        // 若管理員登入且資料庫尚未寫入預設金鑰，自動初始化寫入
         await sysRef.set({ geminiApiKey: FALLBACK_SHARED_GEMINI_KEY }, { merge: true });
       }
     } else if (APP_STATE.userProfile?.role === "admin") {
@@ -691,7 +689,7 @@ async function loadPreviousShiftData() {
 // ============================================================================
 // === [模組 7] 日誌五大區塊渲染與互動邏輯 ===
 // 功能說明：渲染可富文本編輯檢核表、動態鑰匙點交表格、多元條列黃底編輯器、
-//          雲端共用金鑰 AI 圖片辨識（支援 Vertex/AI Studio 雙端點輪詢）與現場照片上傳。
+//          GAS 代理 AI 圖片辨識與現場照片三格併排上傳。
 // ============================================================================
 function renderLogEditorUI(enableEdit) {
   const data = APP_STATE.currentLogData;
@@ -1050,7 +1048,7 @@ function autoFormatReport(type) {
   APP_STATE.currentLogData.supervisorReport[type] = el.value;
 }
 
-// --- Firebase 共用金鑰 AI 圖片辨識（相容 AQ.Ab8RN... 與 AIzaSy... 金鑰格式） ---
+// --- 透過 Google Apps Script 代理呼叫 Gemini 視覺辨識（完全繞過公司內網防火牆限制） ---
 function initAiPasteListener() {
   window.addEventListener("paste", async (e) => {
     if (!APP_STATE.isEditMode) return;
@@ -1082,102 +1080,38 @@ async function processAiImageOcr(file) {
     return;
   }
 
-  showLoader("正在啟動 AI 視覺辨識截圖內容...");
+  showLoader("正在透過雲端服務進行 AI 截圖辨識...");
   try {
     const compressed = await compressImageToDataUrl(file, 1600, 0.92);
     const base64Data = compressed.dataUrl.split(",")[1];
 
-    const promptText =
-      "你是一個專業的繁體中文文件辨識器。這是一張桃園國際機場公司工程處值班日誌的『臨時通報事件』截圖。" +
-      "請分析圖片中『已結案：』與『未結案：』底下的每一條事件內容，輸出純 JSON 格式，不要包含任何 markdown 標記（如 ```json）。" +
-      "資料結構規定如下：\n" +
-      "{\n" +
-      '  "closed": ["已結案事件1", "已結案事件2"],\n' +
-      '  "open": ["未結案事件1", "未結案事件2"]\n' +
-      "}\n" +
-      "注意：請自動去除每條開頭的流水編號（例如 1. 2. 3.），保留完整日期、時間、單位與處理內容；若某區塊沒有事件請回傳空陣列 []。";
-
-    const requestBody = JSON.stringify({
-      contents: [{
-        parts: [
-          { text: promptText },
-          { inline_data: { mime_type: "image/jpeg", data: base64Data } }
-        ]
-      }],
-      generationConfig: {
-        temperature: 0.1,
-        response_mime_type: "application/json"
-      }
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "ai_ocr_events",
+        apiKey: apiKey,
+        imageBase64: base64Data
+      })
     });
 
-    // 1. 先向 Google API 查詢此金鑰實際支援的模型名稱（比照訂便當系統作法）
-    let candidateModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
-    try {
-      const listRes = await fetch(`[https://generativelanguage.googleapis.com/v1beta/models?key=$](https://generativelanguage.googleapis.com/v1beta/models?key=$){encodeURIComponent(apiKey)}`);
-      const listText = await listRes.text();
-      if (listRes.ok && !listText.trim().startsWith("<")) {
-        const listData = JSON.parse(listText);
-        if (Array.isArray(listData.models)) {
-          const valid = listData.models
-            .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes("generateContent"))
-            .map(m => m.name.replace("models/", ""));
-          const flashModels = valid.filter(n => n.includes("gemini") && n.includes("flash"));
-          if (flashModels.length > 0) candidateModels = flashModels;
-        }
-      }
-    } catch (e) {
-      console.warn("查詢模型清單略過，使用預設模型清單:", e);
+    const rawText = await res.text();
+    if (rawText.trim().startsWith("<")) {
+      throw new Error("GAS 後端回傳 HTML 頁面，請確認 Code.gs 已更新並部署為「新版本」。");
     }
 
-    let lastErrorMsg = "";
-    let successData = null;
-    let usedModel = "";
-
-    // 2. 依序輪詢可用模型，並先以 text() 讀取防止 HTML 網頁造成 JSON 解析崩潰
-    for (let i = 0; i < candidateModels.length; i++) {
-      const modelName = candidateModels[i];
-      showLoader(`AI 辨識中 (${i + 1}/${candidateModels.length})：${modelName}...`);
-      try {
-        const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: requestBody
-        });
-
-        const rawBody = await response.text();
-        if (rawBody.trim().startsWith("<")) {
-          throw new Error(`伺服器回傳了 HTML 網頁 (HTTP ${response.status})，請確認網路未阻擋 generativelanguage.googleapis.com 或金鑰類型正確。`);
-        }
-
-        const data = JSON.parse(rawBody);
-        if (!response.ok || data.error) {
-          throw new Error(data.error?.message || `HTTP ${response.status}`);
-        }
-
-        let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-        rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
-        successData = JSON.parse(rawText);
-        usedModel = modelName;
-        break;
-      } catch (err) {
-        console.warn(`[${modelName} 嘗試失敗]`, err.message);
-        lastErrorMsg = err.message;
-      }
-    }
-
+    const data = JSON.parse(rawText);
     hideLoader();
 
-    if (!successData) {
-      alert(`AI 辨識失敗：\n${lastErrorMsg}`);
+    if (!data.success) {
+      alert(`AI 辨識失敗：\n${data.message || "未知錯誤"}`);
       return;
     }
 
-    const closedItems = (Array.isArray(successData.closed) ? successData.closed : [])
+    const closedItems = (Array.isArray(data.closed) ? data.closed : [])
       .map(t => String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim())
       .filter(Boolean);
 
-    const openItems = (Array.isArray(successData.open) ? successData.open : [])
+    const openItems = (Array.isArray(data.open) ? data.open : [])
       .map(t => {
         const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
         if (!cleanT) return "";
@@ -1186,12 +1120,12 @@ async function processAiImageOcr(file) {
       .filter(Boolean);
 
     APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
-    document.getElementById("ai-model-used-tag").innerText = `辨識模型：${usedModel}`;
+    document.getElementById("ai-model-used-tag").innerText = `辨識通道：${data.model || "Gemini Vision"}`;
     renderAiVerifyCards();
     document.getElementById("ai-verify-panel").classList.remove("hidden");
   } catch (err) {
     hideLoader();
-    alert("AI 辨識發生未預期錯誤：" + err.message);
+    alert("AI 辨識作業失敗：" + err.message);
   }
 }
 
@@ -1259,28 +1193,23 @@ function confirmImportAiEvents() {
   renderIncidentEvents(true);
 }
 
-// --- 臨時通報事件新增與狀態流轉 ---
+// --- 臨時通報事件新增與狀態流轉（缺少欄位自動補「(未填寫)」） ---
 function toggleCustomUnit() {
   const val = document.getElementById("evt-unit-select").value;
   document.getElementById("evt-unit-custom-wrap").classList.toggle("hidden", val !== "CUSTOM");
 }
 
 function addIncidentEvent() {
-  const datePart = document.getElementById("evt-date").value.trim();
+  const datePart = document.getElementById("evt-date").value.trim() || "(未填寫)";
   const timeRaw = document.getElementById("evt-time").value.trim().replace(/L$/i, "");
+  const timeWithL = timeRaw ? `${timeRaw}L` : "(未填寫)";
   const unitSel = document.getElementById("evt-unit-select").value;
-  const unitPart = unitSel === "CUSTOM" ? document.getElementById("evt-unit-custom").value.trim() : unitSel;
-  const descPart = document.getElementById("evt-desc").value.trim();
-  const statusPart = document.getElementById("evt-status").value.trim();
+  const unitPart = (unitSel === "CUSTOM" ? document.getElementById("evt-unit-custom").value.trim() : unitSel) || "(未填寫)";
+  const descPart = document.getElementById("evt-desc").value.trim() || "(未填寫)";
+  const statusPart = document.getElementById("evt-status").value.trim() || "(未填寫)";
   const category = document.getElementById("evt-category").value;
 
-  if (!datePart || !timeRaw || !unitPart || !descPart) {
-    alert("請完整填寫日期、時間、通報單位與通報事項！");
-    return;
-  }
-
-  const timeWithL = `${timeRaw}L`;
-  const sentence = `${datePart} ${timeWithL}，${unitPart}通報，${descPart}${statusPart ? "，" + statusPart : ""}。`;
+  const sentence = `${datePart} ${timeWithL}，${unitPart}通報，${descPart}，${statusPart}。`;
 
   APP_STATE.currentLogData.events[category].push({
     id: "evt_" + Date.now(),
@@ -2198,7 +2127,6 @@ async function loadAdminDashboard() {
     }
     renderAdminUnitsList();
 
-    // 載入雲端共用 Gemini API Key 顯示於管理後台
     document.getElementById("admin-gemini-key-input").value = APP_STATE.sharedGeminiApiKey || "";
 
     const usersSnap = await db.collection("users").orderBy("createdAt", "desc").get();
