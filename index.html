@@ -67,18 +67,35 @@
         <button id="tab-register" onclick="toggleAuthMode('register')" class="flex-1 py-3 font-bold text-slate-500 hover:text-slate-700">申請註冊</button>
       </div>
 
-      <!-- 登入表單 -->
+      <!-- 登入表單（含網域一鍵補全與安全單一帳號記憶） -->
       <form id="form-login" onsubmit="handleLogin(event)" class="p-6 space-y-4">
         <div>
-          <label class="block text-sm font-semibold mb-1">電子信箱（帳號）</label>
-          <input type="email" id="login-email" required placeholder="name@taoyuan-airport.com" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+          <div class="flex items-center justify-between mb-1">
+            <label for="login-email" class="block text-sm font-semibold">電子信箱（帳號）</label>
+            <button type="button" onclick="appendCompanyDomain('login-email')" class="text-xs px-2 py-0.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded font-medium transition">
+              + @taoyuan-airport.com
+            </button>
+          </div>
+          <input type="email" id="login-email" name="username" autocomplete="username" required placeholder="輸入帳號或完整信箱" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
         </div>
         <div>
-          <label class="block text-sm font-semibold mb-1">密碼</label>
-          <input type="password" id="login-password" required placeholder="請輸入密碼" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+          <label for="login-password" class="block text-sm font-semibold mb-1">密碼</label>
+          <input type="password" id="login-password" name="password" autocomplete="current-password" required placeholder="請輸入密碼" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
         </div>
+
+        <!-- 安全帳號記憶列（僅記 Email 不存密碼，公用設備不堆積多組帳號） -->
+        <div class="flex items-center justify-between text-xs pt-0.5">
+          <label class="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer select-none">
+            <input type="checkbox" id="chk-remember-email" class="w-4 h-4 text-sky-600 rounded" />
+            <span>記住帳號（僅個人裝置勾選，不存密碼）</span>
+          </label>
+          <button type="button" id="btn-clear-saved-email" onclick="clearSavedLoginEmail()" class="hidden text-rose-500 hover:underline font-medium">
+            清除記憶
+          </button>
+        </div>
+
         <button type="submit" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg shadow transition">
-          登入並寄送 4 位數驗證碼
+          登入並驗證身分
         </button>
       </form>
 
@@ -92,7 +109,12 @@
           </select>
         </div>
         <div>
-          <label class="block text-sm font-semibold mb-1">電子信箱（登入帳號） <span class="text-rose-500">*</span></label>
+          <div class="flex items-center justify-between mb-1">
+            <label class="block text-sm font-semibold">電子信箱（登入帳號） <span class="text-rose-500">*</span></label>
+            <button type="button" id="btn-reg-append-domain" onclick="appendCompanyDomain('reg-email')" class="text-xs px-2 py-0.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded font-medium">
+              + @taoyuan-airport.com
+            </button>
+          </div>
           <input type="email" id="reg-email" required placeholder="name@taoyuan-airport.com" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
           <p id="reg-email-hint" class="text-xs text-slate-500 mt-1">工程處同仁請務必使用公司信箱註冊。</p>
         </div>
@@ -208,16 +230,31 @@
           </div>
 
           <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-3 bg-slate-50/50">
-            <!-- 新增檢核項目列 -->
-            <div id="chk-add-bar" class="hidden flex flex-wrap items-center gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-lg">
-              <input type="text" id="new-chk-label" placeholder="輸入新檢核項目內容..." class="flex-1 min-w-[220px] px-3 py-1.5 text-sm border rounded bg-white" />
-              <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
-                <input type="checkbox" id="new-chk-hasnote" checked class="w-4 h-4 rounded" />
-                <span>附帶補充輸入欄</span>
-              </label>
-              <button type="button" onclick="addChecklistItem()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded">
-                <i class="fa-solid fa-plus mr-1"></i>新增檢核項
-              </button>
+            <!-- 檢核項目編輯與富文本排版工具列（點擊「編輯檢核項目」時顯示） -->
+            <div id="chk-edit-panel" class="hidden space-y-2.5 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+              <!-- 檢核項目共用排版工具列（支援黃底高亮、粗體、紅/藍字） -->
+              <div class="flex flex-wrap items-center gap-1.5 pb-2 border-b border-amber-200">
+                <span class="text-xs font-bold text-amber-900 mr-1"><i class="fa-solid fa-highlighter mr-1"></i>檢核文字樣式（先反白選取文字再點擊）：</span>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('bold')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold">粗體</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('underline')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs underline">底線</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2 py-0.5 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900">黃底標記</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#1e293b')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-800">黑字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('removeFormat')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-500">清除格式</button>
+              </div>
+              <!-- 新增檢核項目列 -->
+              <div class="flex flex-wrap items-center gap-2">
+                <input type="text" id="new-chk-label" placeholder="輸入新檢核項目內容..." class="flex-1 min-w-[220px] px-3 py-1.5 text-sm border rounded bg-white" />
+                <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input type="checkbox" id="new-chk-hasnote" checked class="w-4 h-4 rounded" />
+                  <span>附帶補充輸入欄</span>
+                </label>
+                <button type="button" onclick="addChecklistItem()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded">
+                  <i class="fa-solid fa-plus mr-1"></i>新增檢核項
+                </button>
+              </div>
             </div>
 
             <!-- 例行檢核項目列表 -->
@@ -234,7 +271,7 @@
                 </button>
               </div>
 
-              <!-- 共用圓圈數字快捷插入列（點選可插入目前正在編輯的鑰匙框或備註欄） -->
+              <!-- 共用圓圈數字快捷插入列 -->
               <div class="edit-only-btn hidden flex flex-wrap items-center gap-1.5 mb-3 p-2 bg-amber-50/80 border border-amber-200 rounded-lg">
                 <span class="text-xs font-bold text-amber-900 mr-1"><i class="fa-solid fa-circle-dot mr-1"></i>點擊插入圓圈編號（支援鑰匙名稱與備註欄）：</span>
                 <div id="circle-num-toolbar" class="flex flex-wrap gap-1"></div>
@@ -286,7 +323,6 @@
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#1e293b')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-800">黑字</button>
                 <span class="text-slate-400">|</span>
-                <!-- 多元條列選擇 -->
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('insertOrderedList')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold" title="數字編號清單">
                   <i class="fa-solid fa-list-ol"></i> 1.2.3
                 </button>
@@ -380,7 +416,7 @@
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p class="text-xs font-bold text-indigo-900"><i class="fa-solid fa-wand-magic-sparkles mr-1 text-indigo-600"></i>AI 圖片辨識匯入前一班通報事件</p>
-                  <p class="text-[11px] text-indigo-700">上傳前一班日誌「臨時通報事件」截圖（或點擊此區塊後按 Ctrl+V 貼上截圖），AI 將自動辨識並分類匯入已結案／未結案清單。</p>
+                  <p class="text-[11px] text-indigo-700">上傳前一班日誌「臨時通報事件」截圖（或直接按 Ctrl+V 貼上截圖），AI 將自動辨識並分類匯入已結案／未結案清單。</p>
                 </div>
                 <label class="cursor-pointer px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
                   <i class="fa-solid fa-image mr-1"></i>選擇截圖並 AI 辨識
