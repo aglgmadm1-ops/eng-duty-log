@@ -305,17 +305,17 @@
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('bold')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold"><i class="fa-solid fa-bold"></i> 粗體</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('underline')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs underline"><i class="fa-solid fa-underline"></i> 底線</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2.5 py-1 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900"><i class="fa-solid fa-highlighter mr-1 text-amber-600"></i>黃底標記</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
                 <span class="text-slate-400">|</span>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#1e293b')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-800">黑字</button>
                 <span class="text-slate-400">|</span>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('insertOrderedList')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold"><i class="fa-solid fa-list-ol"></i> 1.2.3</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('insertUnorderedList')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold"><i class="fa-solid fa-list-ul"></i> 圓點</button>
-                <button type="button" onmousedown="event.preventDefault(); insertPrefixSymbol('◆ ')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold">◆ 菱形</button>
-                <button type="button" onmousedown="event.preventDefault(); insertPrefixSymbol('▶ ')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold">▶ 箭頭</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('removeFormat')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-500"><i class="fa-solid fa-eraser"></i> 清除</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('insertOrderedList')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold"><i class="fa-solid fa-list-ol"></i> 1.2.3</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('insertUnorderedList')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold"><i class="fa-solid fa-list-ul"></i> 圓點</button>
+                <button type="button" onmousedown="event.preventDefault(); insertPrefixSymbol('◆ ')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold">◆ 菱形</button>
+                <button type="button" onmousedown="event.preventDefault(); insertPrefixSymbol('▶ ')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold">▶ 箭頭</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('removeFormat')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-500"><i class="fa-solid fa-eraser"></i> 清除</button>
               </div>
 
               <div id="handover-editor" contenteditable="false"
@@ -379,37 +379,89 @@
           </div>
         </div>
 
-        <!-- ==================== [背面區塊 4] 臨時通報事件 + AI圖片辨識（Firebase 共用金鑰） + 現場照片 ==================== -->
+        <!-- ==================== [背面區塊 4] 臨時通報事件 + AI圖片辨識工作台 + 現場照片 ==================== -->
         <div class="mb-8">
           <div class="bg-slate-800 text-white px-4 py-2 rounded-t-lg">
             <h3 class="font-bold text-sm sm:text-base"><i class="fa-solid fa-bell mr-2"></i>四、臨時通報事件（A4 背面｜含系統告警、各單位通報、NOTAM、飛測等）</h3>
           </div>
           <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-4">
 
-            <!-- AI 圖片辨識工作區（自動從 Firebase 讀取共用金鑰，同仁免設定直接用） -->
-            <div id="ai-ocr-box" class="edit-only-btn hidden bg-indigo-50/80 border border-indigo-200 rounded-xl p-3.5 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
+            <!-- AI 圖片辨識工作區（參考訂便當系統架構：支援拖曳/貼上/預覽/動態模型偵測/雙向校對/內網自動容錯） -->
+            <div id="ai-ocr-box" class="edit-only-btn hidden bg-indigo-50/80 border border-indigo-200 rounded-xl p-4 space-y-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200/80 pb-2.5">
                 <div>
                   <div class="flex items-center gap-2">
                     <i class="fa-solid fa-wand-magic-sparkles text-indigo-600"></i>
                     <span class="text-sm font-bold text-indigo-950">AI 圖片辨識匯入前一班通報事件</span>
                     <span id="ai-firebase-key-badge" class="text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800">雲端共用金鑰已就緒</span>
                   </div>
-                  <p class="text-xs text-indigo-700 mt-0.5">點擊右側按鈕上傳前一班日誌「臨時通報事件」截圖（或直接按 <kbd class="px-1.5 py-0.5 bg-white border rounded text-[10px] font-mono">Ctrl+V</kbd> 貼上截圖），AI 將自動辨識並分類。</p>
+                  <p class="text-xs text-indigo-700 mt-0.5">支援拖曳截圖、點擊上傳，或直接按 <kbd class="px-1.5 py-0.5 bg-white border rounded text-[10px] font-mono">Ctrl+V</kbd> 貼上截圖，系統將自動查詢可用模型並解析。</p>
                 </div>
-                <label class="cursor-pointer px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow transition">
-                  <i class="fa-solid fa-image mr-1.5"></i>選擇截圖並 AI 辨識
-                  <input type="file" accept="image/*" onchange="handleAiImageOcrUpload(event)" class="hidden" />
-                </label>
+                <button type="button" onclick="toggleLocalKeyOverride()" class="text-xs text-indigo-700 hover:underline font-semibold">
+                  <i class="fa-solid fa-key mr-1"></i>臨時切換本機金鑰
+                </button>
               </div>
 
-              <!-- AI 辨識結果視覺化校對確認區 -->
-              <div id="ai-verify-panel" class="hidden bg-white border border-emerald-300 rounded-xl p-3.5 space-y-3 shadow-sm">
-                <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                  <span class="text-xs font-bold text-emerald-800"><i class="fa-solid fa-clipboard-check mr-1"></i>AI 辨識結果校對（可直接修改文字，確認後點選匯入）</span>
-                  <span id="ai-model-used-tag" class="text-[11px] font-mono text-slate-400"></span>
+              <!-- 選用：本機臨時覆寫 API Key -->
+              <div id="local-key-override-bar" class="hidden flex flex-col sm:flex-row gap-2 bg-white p-2.5 rounded-lg border border-indigo-200">
+                <input type="password" id="local-gemini-key-input" placeholder="貼上您的 Google Gemini API Key (AIzaSy...)" class="flex-1 px-3 py-1.5 text-xs font-mono border rounded-lg" />
+                <button type="button" onclick="saveLocalOverrideKey()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg">套用至本機</button>
+                <button type="button" onclick="clearLocalOverrideKey()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg">恢復雲端共用</button>
+              </div>
+
+              <!-- 拖曳 / 選擇檔案區 -->
+              <div id="ai-drop-zone" onclick="document.getElementById('ai-file-input').click()"
+                class="border-2 border-dashed border-indigo-300 hover:border-indigo-500 bg-white/80 rounded-xl p-5 text-center cursor-pointer transition">
+                <input type="file" id="ai-file-input" accept="image/*" class="hidden" onchange="handleAiImageOcrUpload(event)" />
+                <div class="space-y-1.5">
+                  <i class="fa-solid fa-cloud-arrow-up text-2xl text-indigo-500"></i>
+                  <p class="text-xs sm:text-sm font-bold text-slate-700">點擊選擇前一班日誌截圖、拖曳至此，或直接 Ctrl+V 貼上</p>
+                  <p class="text-[11px] text-slate-400">自動辨識「已結案」與「未結案」條目，缺少欄位自動補「(未填寫)」</p>
                 </div>
+              </div>
+
+              <!-- 圖片預覽與開始辨識按鈕 -->
+              <div id="ai-preview-box" class="hidden space-y-2.5">
+                <div class="relative rounded-xl overflow-hidden border border-indigo-200 bg-slate-900 flex justify-center max-h-64">
+                  <img id="ai-image-preview" src="" alt="截圖預覽" class="object-contain max-h-64 w-auto" />
+                  <button type="button" onclick="removeAiPreviewImage()" class="absolute top-2 right-2 bg-black/70 hover:bg-black text-white rounded-full w-7 h-7 flex items-center justify-center transition" title="移除圖片">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                  </button>
+                </div>
+                <button type="button" id="btn-start-ai-scan" onclick="startAiDutyOcrScan()"
+                  class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-bold rounded-xl shadow transition flex items-center justify-center gap-2">
+                  <i class="fa-solid fa-robot"></i>
+                  <span id="btn-ai-scan-text">開始進行 AI 截圖辨識</span>
+                </button>
+              </div>
+
+              <!-- AI 辨識結果雙模式校對區（視覺化卡片 / 原始 JSON） -->
+              <div id="ai-verify-panel" class="hidden bg-white border border-emerald-300 rounded-xl p-3.5 space-y-3 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                    <span class="text-xs font-bold text-emerald-900">AI 辨識成果校對確認</span>
+                    <span id="ai-model-used-tag" class="text-[11px] font-mono text-slate-400"></span>
+                  </div>
+                  <div class="flex items-center bg-slate-100 p-1 rounded-lg text-xs font-bold">
+                    <button type="button" id="ai-tab-card" onclick="switchAiResultTab('card')" class="px-2.5 py-1 rounded bg-white text-indigo-900 shadow">
+                      <i class="fa-solid fa-table-cells-large mr-1"></i>視覺化卡片
+                    </button>
+                    <button type="button" id="ai-tab-json" onclick="switchAiResultTab('json')" class="px-2.5 py-1 rounded text-slate-500 hover:text-slate-800">
+                      <i class="fa-solid fa-code mr-1"></i>原始 JSON
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 卡片校對容器 -->
                 <div id="ai-verify-cards" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+
+                <!-- 原始 JSON 校對容器 -->
+                <div id="ai-verify-json-wrap" class="hidden">
+                  <textarea id="ai-json-editor" rows="8" oninput="syncAiFromRawJson()"
+                    class="w-full bg-slate-900 text-emerald-400 font-mono text-xs p-3 rounded-lg border border-slate-700 leading-relaxed"></textarea>
+                </div>
+
                 <div class="flex justify-end gap-2 pt-2 border-t">
                   <button type="button" onclick="closeAiVerifyPanel()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg">取消</button>
                   <button type="button" onclick="confirmImportAiEvents()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow">
@@ -599,11 +651,11 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="font-bold text-sm text-indigo-950"><i class="fa-solid fa-key mr-1.5 text-indigo-600"></i>全體同仁共用 Gemini AI 圖片辨識金鑰設定（雲端統一派發）</h3>
-            <p class="text-xs text-indigo-700">儲存於 Firebase 資料庫中，所有已核准登入的值班同仁皆可直接使用 AI 截圖辨識，無須個別設定。</p>
+            <p class="text-xs text-indigo-700">請貼入 Google Cloud Console 產生的標準 API Key（以 <code class="bg-white px-1 rounded">AIzaSy...</code> 開頭），儲存後所有值班同仁皆可直接使用。</p>
           </div>
         </div>
         <div class="flex flex-col sm:flex-row gap-2">
-          <input type="text" id="admin-gemini-key-input" placeholder="貼上 Gemini API Key" class="flex-1 px-3 py-1.5 text-xs font-mono border border-indigo-300 rounded-lg bg-white" />
+          <input type="text" id="admin-gemini-key-input" placeholder="貼上標準 Gemini API Key (AIzaSy...)" class="flex-1 px-3 py-1.5 text-xs font-mono border border-indigo-300 rounded-lg bg-white" />
           <button type="button" onclick="adminSaveGeminiApiKey()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm">
             <i class="fa-solid fa-floppy-disk mr-1"></i>儲存至 Firebase 共用
           </button>
