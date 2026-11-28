@@ -175,8 +175,6 @@ function clearSavedLoginEmail() {
 
 // ============================================================================
 // === [模組 4] 身分驗證、註冊網域規則與 2FA 雙因子驗證 ===
-// 功能說明：處理帳號註冊（區分工程處公司信箱與外部監造信箱）、登入、
-//          同分頁 12 小時內 2FA 信任快取，以及呼叫 GAS 寄送 4 位數 OTP。
 // ============================================================================
 function toggleAuthMode(mode) {
   const isLogin = mode === "login";
@@ -393,7 +391,6 @@ async function handleLogout() {
 
 // ============================================================================
 // === [模組 5] 登入後工作區初始化與權限路由 ===
-// 功能說明：從 Firestore settings/global 載入共用 Gemini API Key 與常用通報單位。
 // ============================================================================
 async function initAuthenticatedWorkspace() {
   const p = APP_STATE.userProfile;
@@ -527,8 +524,6 @@ function switchMainTab(tabName) {
 
 // ============================================================================
 // === [模組 6] 值班日誌資料載入、前班自動繼承與模式切換 ===
-// 功能說明：管理唯讀與編輯模式切換，新建班別時自動抓取前一班的檢核項目、
-//          鑰匙清單、鑰匙缺漏備註、常駐交接事項與「未結案」臨時通報事件。
 // ============================================================================
 async function viewCurrentReadonly() {
   const dateVal = document.getElementById("select-shift-date").value || getTodayStr();
@@ -703,8 +698,6 @@ async function loadPreviousShiftData() {
 
 // ============================================================================
 // === [模組 7] 日誌五大區塊渲染與互動邏輯 ===
-// 功能說明：渲染可富文本編輯檢核表、動態鑰匙點交表格、多元條列黃底編輯器、
-//          AI 圖片辨識工作台與現場照片三格併排上傳。
 // ============================================================================
 function renderLogEditorUI(enableEdit) {
   const data = APP_STATE.currentLogData;
@@ -1190,7 +1183,6 @@ function removeAiPreviewImage() {
   document.getElementById("ai-drop-zone").classList.remove("hidden");
 }
 
-// 動態獲取當前 API Key 真正支援視覺生成的有效模型清單
 async function getAvailableGeminiModels(apiKey) {
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
@@ -1249,7 +1241,6 @@ async function startAiDutyOcrScan() {
   let usedModel = "";
   let isNetworkBlocked = false;
 
-  // 第一階段：優先嘗試瀏覽器直連
   for (let i = 0; i < candidateModels.length; i++) {
     const modelName = candidateModels[i];
     btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${modelName} 辨識中 (${i + 1}/${candidateModels.length})...`;
@@ -1293,7 +1284,6 @@ async function startAiDutyOcrScan() {
     }
   }
 
-  // 第二階段：若偵測到公司內網防火牆阻擋直連，自動切換透過 GAS 代理轉傳
   if (!parsedResult && isNetworkBlocked && CONFIG.GAS_WEB_APP_URL) {
     btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 偵測到內網限制，切換雲端代理通道辨識中...`;
     try {
@@ -1619,7 +1609,6 @@ function removeEventPhoto(idx) {
 
 // ============================================================================
 // === [模組 8] 儲存值班日誌與監造回報雙向同步 ===
-// 功能說明：儲存值班日誌至 Firestore，並同步更新回 supervisor_reports 集合。
 // ============================================================================
 async function saveDutyLog() {
   if (!APP_STATE.isEditMode) return;
@@ -1725,17 +1714,14 @@ async function saveSupervisorReport() {
 }
 
 // ============================================================================
-// === [模組 9] 公文原版樣式 Word (.docx) 匯出（粗外框線＋正反雙面強制分頁） ===
+// === [模組 9] 公文原版樣式 Word (.docx) 匯出（完全對齊 1151127 原版＋雙面不跨第3頁） ===
 // ============================================================================
-function parseInlineHtmlToRuns(html, baseFontSize = 21, prefixText = "") {
+function parseInlineHtmlToRuns(html, baseFontSize = 20, prefixRuns = []) {
   const { TextRun } = window.docx;
   const container = document.createElement("div");
   container.innerHTML = html || "";
 
-  const runs = [];
-  if (prefixText) {
-    runs.push(new TextRun({ text: prefixText, font: "Microsoft JhengHei", size: baseFontSize }));
-  }
+  const runs = [...prefixRuns];
 
   function walk(node, styleState = {}) {
     node.childNodes.forEach(child => {
@@ -1779,7 +1765,7 @@ function parseInlineHtmlToRuns(html, baseFontSize = 21, prefixText = "") {
   return runs;
 }
 
-function parseRichHtmlToDocxParagraphs(html, baseFontSize = 21) {
+function parseRichHtmlToDocxParagraphs(html, baseFontSize = 20) {
   const { Paragraph, TextRun } = window.docx;
   const container = document.createElement("div");
   container.innerHTML = html || "";
@@ -1790,20 +1776,24 @@ function parseRichHtmlToDocxParagraphs(html, baseFontSize = 21) {
   if (blocks.length === 0) {
     const runs = parseInlineHtmlToRuns(container.innerHTML, baseFontSize);
     if (runs.length > 0) {
-      paragraphs.push(new Paragraph({ spacing: { before: 25, after: 25, line: 260 }, children: runs }));
+      paragraphs.push(new Paragraph({ spacing: { before: 15, after: 15, line: 225 }, children: runs }));
     }
   } else {
     blocks.forEach(blk => {
       if (blk.querySelector("div, p, li")) return;
-      let prefix = "";
+      const prefixRuns = [];
       if (blk.tagName.toUpperCase() === "LI") {
         const isOrdered = blk.parentElement?.tagName.toUpperCase() === "OL";
         const idx = Array.from(blk.parentElement.children).indexOf(blk) + 1;
-        prefix = isOrdered ? `${idx}. ` : "• ";
+        prefixRuns.push(new TextRun({
+          text: isOrdered ? `${idx}. ` : "• ",
+          font: "Microsoft JhengHei",
+          size: baseFontSize
+        }));
       }
-      const runs = parseInlineHtmlToRuns(blk.innerHTML, baseFontSize, prefix);
+      const runs = parseInlineHtmlToRuns(blk.innerHTML, baseFontSize, prefixRuns);
       if (runs.length > 0) {
-        paragraphs.push(new Paragraph({ spacing: { before: 25, after: 25, line: 260 }, children: runs }));
+        paragraphs.push(new Paragraph({ spacing: { before: 15, after: 15, line: 225 }, children: runs }));
       }
     });
   }
@@ -1825,19 +1815,24 @@ function dataUrlToUint8Array(dataUrl) {
 function buildDocxDocument(logData) {
   const {
     Document, Paragraph, TextRun, Table, TableRow, TableCell,
-    WidthType, AlignmentType, BorderStyle, PageBreak, ImageRun, VerticalAlign
+    WidthType, AlignmentType, BorderStyle, PageBreak, ImageRun,
+    VerticalAlign, ShadingType, Footer
   } = window.docx;
 
-  const SZ_BODY = 21;   // 10.5pt
-  const SZ_HEAD = 23;   // 11.5pt
-  const SZ_TITLE = 30;  // 15pt
+  const SZ_BODY = 20;   // 10pt（精緻公文標準字級，確保雙面列印不溢出第 3 頁）
+  const SZ_HEAD = 22;   // 11pt
+  const SZ_BOX  = 26;   // 13pt（放大勾選方塊 ■ / □，與中文字比例協調）
+  const SZ_TITLE = 28;  // 14pt
 
   const thickBorder = { style: BorderStyle.SINGLE, size: 18, color: "000000" };
   const thinBorder = { style: BorderStyle.SINGLE, size: 6, color: "000000" };
   const noneBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
 
+  // 外框儲存格統一留白內距（解決鑰匙表與外框太接近的問題）
+  const outerCellMargins = { top: 75, bottom: 75, left: 110, right: 110 };
+
   const makePara = (text, options = {}) => new Paragraph({
-    spacing: { before: 30, after: 30, line: 260 },
+    spacing: { before: 15, after: 15, line: 225 },
     ...options,
     children: [new TextRun({
       text: String(text || ""),
@@ -1847,10 +1842,20 @@ function buildDocxDocument(logData) {
     })]
   });
 
+  // 1. 接班例行檢核（放大勾選方塊）
   const checklistParas = (logData.checklist || []).map(item => {
-    const box = item.checked ? "■" : "□";
+    const boxRun = new TextRun({
+      text: item.checked ? "■" : "□",
+      font: "Microsoft JhengHei",
+      size: SZ_BOX
+    });
+    const spaceRun = new TextRun({
+      text: " ",
+      font: "Microsoft JhengHei",
+      size: SZ_BODY
+    });
     const itemHtml = item.labelHtml || escapeHtml(item.label || "");
-    const children = parseInlineHtmlToRuns(itemHtml, SZ_BODY, ` ${box} `);
+    const children = parseInlineHtmlToRuns(itemHtml, SZ_BODY, [spaceRun, boxRun, spaceRun]);
     if (item.note) {
       children.push(new TextRun({
         text: `  ${item.note}`,
@@ -1860,9 +1865,10 @@ function buildDocxDocument(logData) {
         highlight: "yellow"
       }));
     }
-    return new Paragraph({ spacing: { before: 25, after: 25, line: 260 }, children });
+    return new Paragraph({ spacing: { before: 15, after: 15, line: 225 }, children });
   });
 
+  // 2. 鑰匙點交表格
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -1872,16 +1878,18 @@ function buildDocxDocument(logData) {
       cells.push(new TableCell({
         width: { size: 19, type: WidthType.PERCENTAGE },
         verticalAlign: VerticalAlign.CENTER,
+        margins: { top: 35, bottom: 35, left: 65, right: 45 },
         borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-        children: [makePara(k ? k.name : "", { spacing: { before: 20, after: 20 } })]
+        children: [makePara(k ? k.name : "", { spacing: { before: 10, after: 10, line: 210 } })]
       }));
       cells.push(new TableCell({
         width: { size: 6, type: WidthType.PERCENTAGE },
         verticalAlign: VerticalAlign.CENTER,
+        margins: { top: 35, bottom: 35, left: 20, right: 20 },
         borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
         children: [makePara(k ? (k.status === "OK" ? "✓" : "✗") : "", {
           alignment: AlignmentType.CENTER,
-          spacing: { before: 20, after: 20 },
+          spacing: { before: 10, after: 10, line: 210 },
           run: { bold: true, color: k && k.status !== "OK" ? "DC2626" : "000000" }
         })]
       }));
@@ -1891,47 +1899,113 @@ function buildDocxDocument(logData) {
 
   const handoverParas = parseRichHtmlToDocxParagraphs(logData.handoverHtml, SZ_BODY);
 
+  // 3. 當班巡檢紀錄（依原版顯示雙班時段並塗黑非當班時段 + 放大勾選方塊 + 三行原版區域格式）
+  const isDayShift = logData.shift === "日班";
+  const timePairMap = [
+    { day: "0830~1230", night: "2030~0030" },
+    { day: "1230~1630", night: "0030~0430" },
+    { day: "1630~2030", night: "0430~0830" }
+  ];
+
   const patrolSub = logData.patrolSubtitle || CONFIG.DEFAULT_PATROL_SUBTITLE;
   const patrolRows = [
     new TableRow({
       children: [
         new TableCell({
           width: { size: 22, type: WidthType.PERCENTAGE },
+          margins: { top: 45, bottom: 45, left: 60, right: 60 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("巡檢時間", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         }),
         new TableCell({
-          width: { size: 60, type: WidthType.PERCENTAGE },
+          width: { size: 58, type: WidthType.PERCENTAGE },
+          margins: { top: 45, bottom: 45, left: 80, right: 80 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("巡檢區域", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         }),
         new TableCell({
-          width: { size: 18, type: WidthType.PERCENTAGE },
+          width: { size: 20, type: WidthType.PERCENTAGE },
+          margins: { top: 45, bottom: 45, left: 50, right: 50 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("巡檢結果", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         })
       ]
     }),
-    ...logData.patrol.map(p => {
-      const rwyLine = `跑道：${p.rwy05L ? "■" : "□"}05L/23R    ${p.rwy05R ? "■" : "□"}05R/23L`;
-      const subLine = `滑行道：${p.taxiway || "無"}    其他：${p.other || "無"}`;
-      const resLine = `${p.result === "正常" ? "■" : "□"}正常   ${p.result === "異常" ? "■" : "□"}異常`;
+    ...logData.patrol.map((p, idx) => {
+      const pair = timePairMap[idx] || { day: p.timeSlot, night: "" };
+
+      // 依當班班別，將非當班的時段以黑底白字塗黑標示（還原原版公文塗黑效果）
+      const dayTimePara = new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 20, after: 20, line: 220 },
+        shading: !isDayShift ? { type: ShadingType.SOLID, color: "000000", fill: "000000" } : undefined,
+        children: [new TextRun({
+          text: pair.day,
+          font: "Microsoft JhengHei",
+          size: SZ_BODY,
+          bold: isDayShift,
+          color: !isDayShift ? "000000" : "000000"
+        })]
+      });
+
+      const nightTimePara = new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 20, after: 20, line: 220 },
+        shading: isDayShift ? { type: ShadingType.SOLID, color: "000000", fill: "000000" } : undefined,
+        children: [new TextRun({
+          text: pair.night,
+          font: "Microsoft JhengHei",
+          size: SZ_BODY,
+          bold: !isDayShift,
+          color: isDayShift ? "000000" : "000000"
+        })]
+      });
+
+      // 巡檢區域：還原 1151127 原版三行式呈現（跑道兩項並列、滑行道獨立一行、其他獨立一行）
+      const rwyPara = new Paragraph({
+        spacing: { before: 15, after: 15, line: 220 },
+        children: [
+          new TextRun({ text: "跑道：", font: "Microsoft JhengHei", size: SZ_BODY }),
+          new TextRun({ text: p.rwy05L ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
+          new TextRun({ text: "05L/23R      跑道：", font: "Microsoft JhengHei", size: SZ_BODY }),
+          new TextRun({ text: p.rwy05R ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
+          new TextRun({ text: "05R/23L", font: "Microsoft JhengHei", size: SZ_BODY })
+        ]
+      });
+      const taxiwayPara = makePara(`滑行道：${p.taxiway || ""}`, { spacing: { before: 15, after: 15, line: 220 } });
+      const otherPara = makePara(`其他：${p.other || ""}`, { spacing: { before: 15, after: 15, line: 220 } });
+
+      // 巡檢結果：放大勾選方塊
+      const resultPara = new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 15, after: 15, line: 220 },
+        children: [
+          new TextRun({ text: p.result === "正常" ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
+          new TextRun({ text: "正常   ", font: "Microsoft JhengHei", size: SZ_BODY }),
+          new TextRun({ text: p.result === "異常" ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
+          new TextRun({ text: "異常", font: "Microsoft JhengHei", size: SZ_BODY })
+        ]
+      });
+
       return new TableRow({
         children: [
           new TableCell({
             verticalAlign: VerticalAlign.CENTER,
+            margins: { top: 40, bottom: 40, left: 60, right: 60 },
             borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-            children: [makePara(p.timeSlot, { alignment: AlignmentType.CENTER })]
+            children: pair.night ? [dayTimePara, nightTimePara] : [dayTimePara]
           }),
           new TableCell({
             verticalAlign: VerticalAlign.CENTER,
+            margins: { top: 40, bottom: 40, left: 80, right: 80 },
             borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-            children: [makePara(rwyLine), makePara(subLine)]
+            children: [rwyPara, taxiwayPara, otherPara]
           }),
           new TableCell({
             verticalAlign: VerticalAlign.CENTER,
+            margins: { top: 40, bottom: 40, left: 50, right: 50 },
             borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-            children: [makePara(resLine, { alignment: AlignmentType.CENTER })]
+            children: [resultPara]
           })
         ]
       });
@@ -1940,12 +2014,14 @@ function buildDocxDocument(logData) {
       children: [
         new TableCell({
           verticalAlign: VerticalAlign.CENTER,
+          margins: { top: 40, bottom: 40, left: 60, right: 60 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("異常說明", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         }),
         new TableCell({
           columnSpan: 2,
           verticalAlign: VerticalAlign.CENTER,
+          margins: { top: 40, bottom: 40, left: 80, right: 80 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara(logData.patrolAbnormalNote || "無")]
         })
@@ -1961,14 +2037,16 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
+            margins: outerCellMargins,
             borders: { top: thickBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
             children: [
               makePara("接班例行檢核：", { run: { bold: true, size: SZ_HEAD } }),
               ...checklistParas,
+              new Paragraph({ spacing: { before: 20, after: 0 }, children: [] }),
               new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows }),
-              makePara("✓：數量正確。✗：數量有缺，請於備註說明(為鑰匙編號)；"),
+              makePara("✓：數量正確。✗：數量有缺，請於備註說明(為鑰匙編號)；", { spacing: { before: 25, after: 10, line: 220 } }),
               new Paragraph({
-                spacing: { before: 30, after: 40, line: 260 },
+                spacing: { before: 15, after: 20, line: 220 },
                 children: [
                   new TextRun({ text: "備註：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true }),
                   new TextRun({
@@ -1986,6 +2064,7 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
+            margins: outerCellMargins,
             borders: { top: thinBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
             children: handoverParas
           })
@@ -1994,10 +2073,11 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
+            margins: outerCellMargins,
             borders: { top: thinBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
             children: [
               new Paragraph({
-                spacing: { before: 40, after: 40 },
+                spacing: { before: 20, after: 30 },
                 children: [
                   new TextRun({ text: "當班巡檢紀錄", font: "Microsoft JhengHei", size: SZ_HEAD, bold: true }),
                   new TextRun({ text: `${patrolSub}：`, font: "Microsoft JhengHei", size: SZ_BODY })
@@ -2011,11 +2091,32 @@ function buildDocxDocument(logData) {
     ]
   });
 
-  // ================= [第 2 面：背面內容建構] =================
+  // ================= [第 2 面：背面內容建構（對齊 1151127 原版全寬排版，防溢頁） =================
+  const civilLines = (logData.supervisorReport?.civil || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
+  const powerLines = (logData.supervisorReport?.power || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
+
+  const supervisorFullWidthChildren = [
+    makePara("空側監造單位例行回報：(每日0730L及1930L，土木3號及動力10號回報)", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 10, after: 25 } }),
+    new Paragraph({
+      spacing: { before: 15, after: 15, line: 220 },
+      children: [new TextRun({ text: "土木3號：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true, underline: {} })]
+    }),
+    ...(civilLines.length ? civilLines : ["無"]).map(l => makePara(l, { spacing: { before: 10, after: 10, line: 215 } })),
+    new Paragraph({
+      spacing: { before: 35, after: 15, line: 220 },
+      children: [new TextRun({ text: "動力10號：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true, underline: {} })]
+    }),
+    ...(powerLines.length ? powerLines : ["無"]).map(l => makePara(l, { spacing: { before: 10, after: 10, line: 215 } }))
+  ];
+
   const closedParas = (logData.events.closed.length ? logData.events.closed : [{ text: "無" }])
-    .map((e, i) => makePara(logData.events.closed.length ? `${i + 1}. ${e.text}` : "無"));
+    .map((e, i) => makePara(logData.events.closed.length ? `${i + 1}. ${e.text}` : "無", { spacing: { before: 10, after: 10, line: 215 } }));
   const openParas = (logData.events.open.length ? logData.events.open : [{ text: "無" }])
-    .map((e, i) => makePara(logData.events.open.length ? `${i + 1}. ${e.text}` : "無"));
+    .map((e, i) => makePara(logData.events.open.length ? `${i + 1}. ${e.text}` : "無", { spacing: { before: 10, after: 10, line: 215 } }));
+
+  // 依據背面文字總量動態計算最佳照片寬度，確保整頁穩穩落在第 2 面
+  const totalBackTextLines = civilLines.length + powerLines.length + logData.events.closed.length + logData.events.open.length;
+  const targetPhotoW = totalBackTextLines > 22 ? 132 : 155;
 
   const photos = logData.eventPhotos || [];
   const photoTableRows = [];
@@ -2025,16 +2126,15 @@ function buildDocxDocument(logData) {
       const item = photos[i + j];
       if (item) {
         const imgBytes = dataUrlToUint8Array(item.dataUrl);
-        const targetW = 168;
-        const targetH = Math.round((item.height / item.width) * targetW);
+        const targetH = Math.round((item.height / item.width) * targetPhotoW);
         const cellChildren = [
           new Paragraph({
             alignment: AlignmentType.CENTER,
-            spacing: { before: 40, after: 20 },
+            spacing: { before: 20, after: 10 },
             children: [
               new ImageRun({
                 data: imgBytes,
-                transformation: { width: targetW, height: targetH }
+                transformation: { width: targetPhotoW, height: targetH }
               })
             ]
           })
@@ -2042,7 +2142,8 @@ function buildDocxDocument(logData) {
         if (item.caption) {
           cellChildren.push(makePara(item.caption, {
             alignment: AlignmentType.CENTER,
-            run: { size: 18 }
+            spacing: { before: 0, after: 10 },
+            run: { size: 17 }
           }));
         }
         pCells.push(new TableCell({
@@ -2054,7 +2155,7 @@ function buildDocxDocument(logData) {
         pCells.push(new TableCell({
           width: { size: 33.33, type: WidthType.PERCENTAGE },
           borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: noneBorder },
-          children: [makePara("")]
+          children: [makePara("", { spacing: { before: 0, after: 0 } })]
         }));
       }
     }
@@ -2062,10 +2163,10 @@ function buildDocxDocument(logData) {
   }
 
   const eventCellChildren = [
-    makePara("臨時通報事件：(含系統告警、各單位通報、臨時發佈NOTAM、配合飛測等)", { run: { bold: true, size: SZ_HEAD } }),
-    makePara("已結案：", { run: { bold: true } }),
+    makePara("臨時通報事件：(含系統告警、各單位通報、臨時發佈NOTAM、配合飛測等)", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 10, after: 20 } }),
+    makePara("已結案：", { run: { bold: true }, spacing: { before: 10, after: 10 } }),
     ...closedParas,
-    makePara("未結案：", { run: { bold: true } }),
+    makePara("未結案：", { run: { bold: true }, spacing: { before: 20, after: 10 } }),
     ...openParas
   ];
 
@@ -2078,6 +2179,9 @@ function buildDocxDocument(logData) {
     );
   }
 
+  // 簽名欄（完全對齊 1151127 原版：左右雙欄、單行緊湊高度，不浪費版面）
+  const signatureCellMargins = { top: 80, bottom: 420, left: 110, right: 110 };
+
   const page2OuterTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
@@ -2085,49 +2189,16 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
+            margins: outerCellMargins,
             borders: { top: thickBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
-            children: [
-              makePara("空側監造單位例行回報：(每日0730L及1930L，土木3號及動力10號回報)", { run: { bold: true, size: SZ_HEAD } }),
-              new Table({
-                width: { size: 100, type: WidthType.PERCENTAGE },
-                rows: [
-                  new TableRow({
-                    children: [
-                      new TableCell({
-                        width: { size: 16, type: WidthType.PERCENTAGE },
-                        verticalAlign: VerticalAlign.CENTER,
-                        borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-                        children: [makePara("土木3號", { alignment: AlignmentType.CENTER, run: { bold: true } })]
-                      }),
-                      new TableCell({
-                        width: { size: 84, type: WidthType.PERCENTAGE },
-                        borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-                        children: (logData.supervisorReport?.civil || "無").split(/\r?\n/).map(l => makePara(l))
-                      })
-                    ]
-                  }),
-                  new TableRow({
-                    children: [
-                      new TableCell({
-                        verticalAlign: VerticalAlign.CENTER,
-                        borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-                        children: [makePara("動力10號", { alignment: AlignmentType.CENTER, run: { bold: true } })]
-                      }),
-                      new TableCell({
-                        borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-                        children: (logData.supervisorReport?.power || "無").split(/\r?\n/).map(l => makePara(l))
-                      })
-                    ]
-                  })
-                ]
-              })
-            ]
+            children: supervisorFullWidthChildren
           })
         ]
       }),
       new TableRow({
         children: [
           new TableCell({
+            margins: outerCellMargins,
             borders: { top: thinBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
             children: eventCellChildren
           })
@@ -2136,6 +2207,7 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
             borders: { top: thinBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
             children: [
               new Table({
@@ -2145,22 +2217,18 @@ function buildDocxDocument(logData) {
                     children: [
                       new TableCell({
                         width: { size: 50, type: WidthType.PERCENTAGE },
+                        margins: signatureCellMargins,
                         borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: thinBorder },
                         children: [
-                          makePara("值班人員", { run: { bold: true, size: SZ_HEAD } }),
-                          makePara(""),
-                          makePara(""),
-                          makePara("")
+                          makePara("值班人員：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
                         ]
                       }),
                       new TableCell({
                         width: { size: 50, type: WidthType.PERCENTAGE },
+                        margins: signatureCellMargins,
                         borders: { top: noneBorder, bottom: noneBorder, left: thinBorder, right: noneBorder },
                         children: [
-                          makePara("接班人員", { run: { bold: true, size: SZ_HEAD } }),
-                          makePara(""),
-                          makePara(""),
-                          makePara("")
+                          makePara("接班人員：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
                         ]
                       })
                     ]
@@ -2178,13 +2246,30 @@ function buildDocxDocument(logData) {
     sections: [{
       properties: {
         page: {
-          margin: { top: 680, right: 680, bottom: 680, left: 680 }
+          margin: { top: 480, right: 500, bottom: 460, left: 500, footer: 220 }
         }
+      },
+      footers: {
+        default: new Footer({
+          children: [
+            new Paragraph({
+              alignment: AlignmentType.RIGHT,
+              spacing: { before: 0, after: 0 },
+              children: [
+                new TextRun({
+                  text: "(雙面列印)",
+                  font: "Microsoft JhengHei",
+                  size: 18
+                })
+              ]
+            })
+          ]
+        })
       },
       children: [
         new Paragraph({
           alignment: AlignmentType.CENTER,
-          spacing: { before: 0, after: 100 },
+          spacing: { before: 0, after: 70 },
           children: [
             new TextRun({
               text: `桃園國際機場公司工程處值班日誌 (${formatROCDate(logData.date)}${logData.shift})`,
@@ -2195,9 +2280,8 @@ function buildDocxDocument(logData) {
           ]
         }),
         page1OuterTable,
-        new Paragraph({ children: [new PageBreak()] }),
-        page2OuterTable,
-        makePara("(雙面列印)", { alignment: AlignmentType.RIGHT, run: { size: 18 } })
+        new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] }),
+        page2OuterTable
       ]
     }]
   });
@@ -2254,7 +2338,6 @@ function blobToBase64(blob) {
 
 // ============================================================================
 // === [模組 10] 歷史月曆檢視與多筆批次匯出 ===
-// 功能說明：以月曆呈現每日「日班」「夜班」按鈕，支援單筆載入檢視或勾選多筆匯出。
 // ============================================================================
 async function renderHistoryCalendar() {
   const year = APP_STATE.calendarYear;
