@@ -261,7 +261,7 @@
               </div>
             </div>
 
-            <!-- 常駐重要交接事項（升級簡易富文本排版編輯器） -->
+            <!-- 常駐重要交接事項（簡易富文本排版編輯器） -->
             <div class="mt-4 pt-4 border-t border-slate-200">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label class="font-bold text-sm text-slate-700"><i class="fa-solid fa-thumbtack mr-1 text-rose-600"></i>常駐重要交接事項（自動沿用前班）</label>
@@ -571,10 +571,12 @@
     桃園國際機場股份有限公司 工程處值班日誌填報系統
   </footer>
 
-  <!-- Firebase SDK (Compat 版本便於純靜態部署與全域管理) -->
+  <!-- Firebase SDK -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <!-- 優先載入獨立設定檔 config.js，再載入主邏輯 app.js -->
+  <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
