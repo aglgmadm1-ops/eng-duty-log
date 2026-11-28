@@ -1076,7 +1076,7 @@ async function handleAiImageOcrUpload(event) {
 }
 
 async function processAiImageOcr(file) {
-  const apiKey = APP_STATE.sharedGeminiApiKey;
+  const apiKey = (APP_STATE.sharedGeminiApiKey || "").trim();
   if (!apiKey) {
     alert("系統尚未設定共用 Gemini API Key，請聯繫管理員於後台填入！");
     return;
@@ -1110,44 +1110,47 @@ async function processAiImageOcr(file) {
       }
     });
 
-    // 建立多端點與多模型輪詢清單（自動相容 Vertex AI Express AQ.xxx 與 Google AI Studio AIzaSyxxx 金鑰）
-    const attempts = [
-      {
-        label: "Vertex Express (gemini-2.5-flash)",
-        url: `[https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$](https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
-        headers: { "Content-Type": "application/json" }
-      },
-      {
-        label: "Vertex Express (gemini-2.0-flash)",
-        url: `[https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=$](https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
-        headers: { "Content-Type": "application/json" }
-      },
-      {
-        label: "Google AI Studio (gemini-2.5-flash)",
-        url: `[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }
-      },
-      {
-        label: "Google AI Studio (gemini-2.0-flash)",
-        url: `[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }
+    // 1. 先向 Google API 查詢此金鑰實際支援的模型名稱（比照訂便當系統作法）
+    let candidateModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+    try {
+      const listRes = await fetch(`[https://generativelanguage.googleapis.com/v1beta/models?key=$](https://generativelanguage.googleapis.com/v1beta/models?key=$){encodeURIComponent(apiKey)}`);
+      const listText = await listRes.text();
+      if (listRes.ok && !listText.trim().startsWith("<")) {
+        const listData = JSON.parse(listText);
+        if (Array.isArray(listData.models)) {
+          const valid = listData.models
+            .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes("generateContent"))
+            .map(m => m.name.replace("models/", ""));
+          const flashModels = valid.filter(n => n.includes("gemini") && n.includes("flash"));
+          if (flashModels.length > 0) candidateModels = flashModels;
+        }
       }
-    ];
+    } catch (e) {
+      console.warn("查詢模型清單略過，使用預設模型清單:", e);
+    }
 
     let lastErrorMsg = "";
     let successData = null;
     let usedModel = "";
 
-    for (let i = 0; i < attempts.length; i++) {
-      const target = attempts[i];
-      showLoader(`AI 辨識中 (${i + 1}/${attempts.length})：${target.label}...`);
+    // 2. 依序輪詢可用模型，並先以 text() 讀取防止 HTML 網頁造成 JSON 解析崩潰
+    for (let i = 0; i < candidateModels.length; i++) {
+      const modelName = candidateModels[i];
+      showLoader(`AI 辨識中 (${i + 1}/${candidateModels.length})：${modelName}...`);
       try {
-        const response = await fetch(target.url, {
+        const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const response = await fetch(url, {
           method: "POST",
-          headers: target.headers,
+          headers: { "Content-Type": "application/json" },
           body: requestBody
         });
-        const data = await response.json();
+
+        const rawBody = await response.text();
+        if (rawBody.trim().startsWith("<")) {
+          throw new Error(`伺服器回傳了 HTML 網頁 (HTTP ${response.status})，請確認網路未阻擋 generativelanguage.googleapis.com 或金鑰類型正確。`);
+        }
+
+        const data = JSON.parse(rawBody);
         if (!response.ok || data.error) {
           throw new Error(data.error?.message || `HTTP ${response.status}`);
         }
@@ -1155,10 +1158,10 @@ async function processAiImageOcr(file) {
         let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
         rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
         successData = JSON.parse(rawText);
-        usedModel = target.label;
+        usedModel = modelName;
         break;
       } catch (err) {
-        console.warn(`[${target.label} 嘗試失敗]`, err.message);
+        console.warn(`[${modelName} 嘗試失敗]`, err.message);
         lastErrorMsg = err.message;
       }
     }
@@ -1166,7 +1169,7 @@ async function processAiImageOcr(file) {
     hideLoader();
 
     if (!successData) {
-      alert(`AI 辨識失敗：請確認管理後台設定的 Gemini API Key 是否有效或未過期。\n(錯誤詳情：${lastErrorMsg})`);
+      alert(`AI 辨識失敗：\n${lastErrorMsg}`);
       return;
     }
 
@@ -1183,7 +1186,7 @@ async function processAiImageOcr(file) {
       .filter(Boolean);
 
     APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
-    document.getElementById("ai-model-used-tag").innerText = `辨識通道：${usedModel}`;
+    document.getElementById("ai-model-used-tag").innerText = `辨識模型：${usedModel}`;
     renderAiVerifyCards();
     document.getElementById("ai-verify-panel").classList.remove("hidden");
   } catch (err) {
