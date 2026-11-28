@@ -12,6 +12,8 @@
   <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
   <!-- FileSaver.js 下載檔案 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <!-- heic2any 支援 iPhone HEIC/HEIF 照片轉檔 -->
+  <script src="https://unpkg.com/heic2any@0.0.4/dist/heic2any.min.js"></script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
@@ -502,16 +504,19 @@
                   <input type="text" id="evt-status" placeholder="例：已通知廠商處理" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
                 </div>
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex flex-wrap items-center gap-3">
                 <select id="evt-category" class="px-2.5 py-1.5 text-xs font-bold border rounded bg-white">
                   <option value="open">加入「未結案」（將自動延續至下班）</option>
                   <option value="closed">加入「已結案」（僅記錄於本班）</option>
                 </select>
+                <label class="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700 bg-rose-50 px-2.5 py-1.5 rounded border border-rose-200 cursor-pointer select-none">
+                  <input type="checkbox" id="evt-prefix-prev" class="w-3.5 h-3.5 text-rose-600 rounded" />
+                  <span>句首加上 (續前班)</span>
+                </label>
                 <button type="button" onclick="addIncidentEvent()" class="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded">
                   <i class="fa-solid fa-plus mr-1"></i>加入事件清單
                 </button>
               </div>
-            </div>
 
             <!-- 已結案清單 -->
             <div>
@@ -534,7 +539,7 @@
                 </div>
                 <label class="edit-only-btn hidden cursor-pointer px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
                   <i class="fa-solid fa-upload mr-1"></i>上傳現場照片（可多選）
-                  <input type="file" accept="image/*" multiple onchange="handleEventPhotosUpload(event)" class="hidden" />
+                  <input type="file" accept="image/*,.heic,.heif" multiple onchange="handleEventPhotosUpload(event)" class="hidden" />
                 </label>
               </div>
               <div id="event-photos-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
@@ -646,16 +651,22 @@
         </div>
       </div>
 
-      <!-- 全體同仁共用 Gemini API Key 設定（存於 Firestore settings/global） -->
+      <!-- 全體同仁共用 Gemini API Key 設定（存於 Firestore settings/global，預設密碼遮罩隱藏明碼） -->
       <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="font-bold text-sm text-indigo-950"><i class="fa-solid fa-key mr-1.5 text-indigo-600"></i>全體同仁共用 Gemini AI 圖片辨識金鑰設定（雲端統一派發）</h3>
-            <p class="text-xs text-indigo-700">請貼入 Google Cloud Console 產生的標準 API Key（以 <code class="bg-white px-1 rounded">AIzaSy...</code> 開頭），儲存後所有值班同仁皆可直接使用。</p>
+            <p class="text-xs text-indigo-700">金鑰已加密遮罩保護，儲存後所有值班同仁皆可直接使用 AI 截圖辨識。</p>
           </div>
+          <span id="admin-key-status-tag" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800">已設定雲端金鑰</span>
         </div>
         <div class="flex flex-col sm:flex-row gap-2">
-          <input type="text" id="admin-gemini-key-input" placeholder="貼上標準 Gemini API Key (AIzaSy...)" class="flex-1 px-3 py-1.5 text-xs font-mono border border-indigo-300 rounded-lg bg-white" />
+          <div class="relative flex-1">
+            <input type="password" id="admin-gemini-key-input" autocomplete="off" placeholder="貼上新的 Gemini API Key 以更新..." class="w-full pr-10 pl-3 py-1.5 text-xs font-mono border border-indigo-300 rounded-lg bg-white" />
+            <button type="button" onclick="toggleAdminKeyVisibility()" class="absolute right-3 top-1.5 text-slate-400 hover:text-slate-600 text-sm" title="顯示/隱藏金鑰">
+              <i id="admin-key-eye-icon" class="fa-regular fa-eye"></i>
+            </button>
+          </div>
           <button type="button" onclick="adminSaveGeminiApiKey()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm">
             <i class="fa-solid fa-floppy-disk mr-1"></i>儲存至 Firebase 共用
           </button>
