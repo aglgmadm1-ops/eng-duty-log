@@ -12,8 +12,10 @@ const db = firebase.firestore();
 
 // ============================================================================
 // === [模組 2] 全域狀態管理 ===
-// 功能說明：追蹤目前登入使用者資料、2FA 驗證狀態、編輯模式旗標與動態清單。
+// 功能說明：追蹤目前登入使用者資料、2FA 驗證狀態、共用 Gemini API Key 與動態清單。
 // ============================================================================
+const FALLBACK_SHARED_GEMINI_KEY = "AQ.Ab8RN6KwNSU3gzCMzC1UxIGgGbesY0fzixo9Eqjimn-D_z2nFA";
+
 let APP_STATE = {
   currentUser: null,
   userProfile: null,
@@ -25,6 +27,8 @@ let APP_STATE = {
   currentDate: "",
   currentShift: "日班",
   currentLogData: null,
+  pendingAiEvents: null,
+  sharedGeminiApiKey: FALLBACK_SHARED_GEMINI_KEY, // 登入後自動從 Firestore settings/global 同步
   reportUnits: [...CONFIG.DEFAULT_REPORT_UNITS],
   calendarYear: new Date().getFullYear(),
   calendarMonth: new Date().getMonth(),
@@ -36,7 +40,7 @@ const SESSION_KEY_2FA_TRUST = "tya_duty_2fa_trust_v1";
 
 // ============================================================================
 // === [模組 3] 工具函式與 UI 輔助 ===
-// 功能說明：顯示載入遮罩、民國年轉換、圓圈編號推算、圖片壓縮與安全帳號記憶。
+// 功能說明：顯示載入遮罩、民國年轉換、圓圈編號推算與圖片壓縮。
 // ============================================================================
 function showLoader(text = "系統處理中，請稍候...") {
   document.getElementById("loader-text").innerText = text;
@@ -121,7 +125,6 @@ function compressImageToDataUrl(file, maxWidth = 640, quality = 0.72) {
   });
 }
 
-// 頁面載入時還原「單一記憶帳號（僅 Email）」
 window.addEventListener("DOMContentLoaded", () => {
   const savedEmail = localStorage.getItem(STORAGE_KEY_SAVED_EMAIL);
   if (savedEmail) {
@@ -246,7 +249,6 @@ async function handleLogin(e) {
   const password = document.getElementById("login-password").value;
   const rememberEmail = document.getElementById("chk-remember-email").checked;
 
-  // 處理單一 Email 帳號記憶（覆蓋式儲存，不存密碼）
   if (rememberEmail) {
     localStorage.setItem(STORAGE_KEY_SAVED_EMAIL, email);
     document.getElementById("btn-clear-saved-email").classList.remove("hidden");
@@ -278,7 +280,6 @@ async function handleLogin(e) {
     APP_STATE.currentUser = cred.user;
     APP_STATE.userProfile = profile;
 
-    // 檢查當班期間（12小時內）同分頁是否已通過 2FA 驗證（關閉分頁即自動銷毀，兼顧公用設備安全）
     const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST);
     if (trustRaw) {
       try {
@@ -374,7 +375,7 @@ async function handleLogout() {
 
 // ============================================================================
 // === [模組 5] 登入後工作區初始化與權限路由 ===
-// 功能說明：載入全域設定（含常用通報單位）、初始化圓圈數字快捷按鈕、支援截圖貼上。
+// 功能說明：從 Firestore settings/global 載入共用 Gemini API Key 與常用通報單位。
 // ============================================================================
 async function initAuthenticatedWorkspace() {
   const p = APP_STATE.userProfile;
@@ -385,7 +386,7 @@ async function initAuthenticatedWorkspace() {
   const roleLabel = p.role === "admin" ? "管理員" : (p.role === "supervisor" ? "監造單位" : "值班人員");
   document.getElementById("nav-user-badge").innerText = `${p.dept}｜${p.name} (${roleLabel})`;
 
-  await loadGlobalReportUnits();
+  await loadGlobalSettings();
   renderCircleNumberToolbar();
   initAiPasteListener();
 
@@ -407,16 +408,27 @@ async function initAuthenticatedWorkspace() {
   }
 }
 
-async function loadGlobalReportUnits() {
+// 讀取 Firestore settings/global（含共用 Gemini API Key 與常用通報單位）
+async function loadGlobalSettings() {
   try {
-    const sysSnap = await db.collection("settings").doc("global").get();
-    if (sysSnap.exists && Array.isArray(sysSnap.data().reportUnits) && sysSnap.data().reportUnits.length > 0) {
-      APP_STATE.reportUnits = sysSnap.data().reportUnits;
-    } else {
-      APP_STATE.reportUnits = [...CONFIG.DEFAULT_REPORT_UNITS];
+    const sysRef = db.collection("settings").doc("global");
+    const sysSnap = await sysRef.get();
+    if (sysSnap.exists) {
+      const data = sysSnap.data();
+      if (Array.isArray(data.reportUnits) && data.reportUnits.length > 0) {
+        APP_STATE.reportUnits = data.reportUnits;
+      }
+      if (data.geminiApiKey && data.geminiApiKey.trim()) {
+        APP_STATE.sharedGeminiApiKey = data.geminiApiKey.trim();
+      } else if (APP_STATE.userProfile?.role === "admin") {
+        // 若管理員登入且資料庫尚未寫入預設金鑰，自動初始化寫入
+        await sysRef.set({ geminiApiKey: FALLBACK_SHARED_GEMINI_KEY }, { merge: true });
+      }
+    } else if (APP_STATE.userProfile?.role === "admin") {
+      await sysRef.set({ geminiApiKey: FALLBACK_SHARED_GEMINI_KEY }, { merge: true });
     }
   } catch (e) {
-    APP_STATE.reportUnits = [...CONFIG.DEFAULT_REPORT_UNITS];
+    console.warn("讀取全域設定失敗，使用預設值:", e);
   }
   renderReportUnitDropdown();
 }
@@ -502,7 +514,7 @@ function switchMainTab(tabName) {
 
 // ============================================================================
 // === [模組 6] 值班日誌資料載入、前班自動繼承與模式切換 ===
-// 功能說明：管理唯讀與編輯模式切換，新建班別時自動抓取前一班的檢核項目（含富文本樣式）、
+// 功能說明：管理唯讀與編輯模式切換，新建班別時自動抓取前一班的檢核項目、
 //          鑰匙清單、鑰匙缺漏備註、常駐交接事項與「未結案」臨時通報事件。
 // ============================================================================
 async function viewCurrentReadonly() {
@@ -679,7 +691,7 @@ async function loadPreviousShiftData() {
 // ============================================================================
 // === [模組 7] 日誌五大區塊渲染與互動邏輯 ===
 // 功能說明：渲染可富文本編輯檢核表、動態鑰匙點交表格、多元條列黃底編輯器、
-//          穩健型 AI 圖片辨識匯入事件與現場照片三格併排上傳。
+//          雲端共用金鑰 AI 圖片辨識（支援 Vertex/AI Studio 雙端點輪詢）與現場照片上傳。
 // ============================================================================
 function renderLogEditorUI(enableEdit) {
   const data = APP_STATE.currentLogData;
@@ -700,6 +712,7 @@ function renderLogEditorUI(enableEdit) {
     document.getElementById("chk-edit-panel").classList.add("hidden");
     document.getElementById("key-add-bar").classList.add("hidden");
     document.getElementById("patrol-subtitle-edit-bar").classList.add("hidden");
+    document.getElementById("ai-verify-panel").classList.add("hidden");
   }
 
   renderChecklistItems(enableEdit);
@@ -799,7 +812,6 @@ function renderLogEditorUI(enableEdit) {
   renderEventPhotos(enableEdit);
 }
 
-// --- 檢核項目動態增刪改（支援富文本黃底標記與色彩） ---
 function renderChecklistItems(enableEdit) {
   const chkContainer = document.getElementById("checklist-container");
   chkContainer.innerHTML = "";
@@ -883,7 +895,6 @@ function removeChecklistItem(idx) {
   renderChecklistItems(true);
 }
 
-// --- 鑰匙清單動態渲染與圓圈數字插入支援 ---
 function renderKeysGrid(enableEdit) {
   const grid = document.getElementById("keys-grid");
   grid.innerHTML = "";
@@ -977,7 +988,6 @@ function removeKeyItem(idx) {
   renderKeysGrid(true);
 }
 
-// --- 常駐重要交接事項（多元條列與黃底高亮富文本編輯器） ---
 function toggleHandoverEdit() {
   const el = document.getElementById("handover-editor");
   const toolbar = document.getElementById("handover-toolbar");
@@ -1040,7 +1050,7 @@ function autoFormatReport(type) {
   APP_STATE.currentLogData.supervisorReport[type] = el.value;
 }
 
-// --- 強化版 AI 圖片辨識自動匯入前一班臨時通報事件 ---
+// --- Firebase 共用金鑰 AI 圖片辨識（相容 AQ.Ab8RN... 與 AIzaSy... 金鑰格式） ---
 function initAiPasteListener() {
   window.addEventListener("paste", async (e) => {
     if (!APP_STATE.isEditMode) return;
@@ -1049,7 +1059,7 @@ function initAiPasteListener() {
     for (const item of items) {
       if (item.type.startsWith("image/")) {
         const file = item.getAsFile();
-        if (file && confirm("偵測到剪貼簿圖片！是否使用「AI 辨識」自動擷取其中的臨時通報事件並匯入清單？")) {
+        if (file) {
           await processAiImageOcr(file);
         }
         break;
@@ -1066,96 +1076,184 @@ async function handleAiImageOcrUpload(event) {
 }
 
 async function processAiImageOcr(file) {
-  if (!CONFIG.GEMINI_API_KEY || CONFIG.GEMINI_API_KEY === "YOUR_GEMINI_API_KEY") {
-    alert("請先至 config.js 填入有效的 GEMINI_API_KEY 才能啟用 AI 圖片辨識功能！");
+  const apiKey = APP_STATE.sharedGeminiApiKey;
+  if (!apiKey) {
+    alert("系統尚未設定共用 Gemini API Key，請聯繫管理員於後台填入！");
     return;
   }
 
-  showLoader("AI 正在辨識截圖中的「已結案 / 未結案」通報事件...");
+  showLoader("正在啟動 AI 視覺辨識截圖內容...");
   try {
-    // 保持高解析度（1600px, 0.92品質）確保小字清晰辨識
     const compressed = await compressImageToDataUrl(file, 1600, 0.92);
     const base64Data = compressed.dataUrl.split(",")[1];
 
     const promptText =
-      "這是一張桃園國際機場公司工程處值班日誌的『臨時通報事件』截圖。" +
-      "請逐字精準辨識圖片中『已結案：』與『未結案：』底下的每一條事件內容。" +
-      "請自動去除每條開頭的流水編號（例如 1. 2. 3.），但保留完整的日期、時間、單位與處理內容。" +
-      "若某區塊底下沒有事件，請回傳空陣列 []。";
+      "你是一個專業的繁體中文文件辨識器。這是一張桃園國際機場公司工程處值班日誌的『臨時通報事件』截圖。" +
+      "請分析圖片中『已結案：』與『未結案：』底下的每一條事件內容，輸出純 JSON 格式，不要包含任何 markdown 標記（如 ```json）。" +
+      "資料結構規定如下：\n" +
+      "{\n" +
+      '  "closed": ["已結案事件1", "已結案事件2"],\n' +
+      '  "open": ["未結案事件1", "未結案事件2"]\n' +
+      "}\n" +
+      "注意：請自動去除每條開頭的流水編號（例如 1. 2. 3.），保留完整日期、時間、單位與處理內容；若某區塊沒有事件請回傳空陣列 []。";
 
-    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(CONFIG.GEMINI_API_KEY)}`;
-    const res = await fetch(apiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: promptText },
-            { inline_data: { mime_type: "image/jpeg", data: base64Data } }
-          ]
-        }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "OBJECT",
-            properties: {
-              closed: { type: "ARRAY", items: { type: "STRING" } },
-              open: { type: "ARRAY", items: { type: "STRING" } }
-            },
-            required: ["closed", "open"]
-          }
-        }
-      })
+    const requestBody = JSON.stringify({
+      contents: [{
+        parts: [
+          { text: promptText },
+          { inline_data: { mime_type: "image/jpeg", data: base64Data } }
+        ]
+      }],
+      generationConfig: {
+        temperature: 0.1,
+        response_mime_type: "application/json"
+      }
     });
 
-    const result = await res.json();
+    // 建立多端點與多模型輪詢清單（自動相容 Vertex AI Express AQ.xxx 與 Google AI Studio AIzaSyxxx 金鑰）
+    const attempts = [
+      {
+        label: "Vertex Express (gemini-2.5-flash)",
+        url: `[https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$](https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
+        headers: { "Content-Type": "application/json" }
+      },
+      {
+        label: "Vertex Express (gemini-2.0-flash)",
+        url: `[https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=$](https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
+        headers: { "Content-Type": "application/json" }
+      },
+      {
+        label: "Google AI Studio (gemini-2.5-flash)",
+        url: `[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }
+      },
+      {
+        label: "Google AI Studio (gemini-2.0-flash)",
+        url: `[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$){encodeURIComponent(apiKey)}`,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }
+      }
+    ];
 
-    // 若 API 回傳錯誤（例如金鑰無效、網域限制或額度問題），直接顯示明確原因
-    if (!res.ok || result.error) {
-      throw new Error(result.error?.message || `API 請求失敗 (HTTP ${res.status})`);
-    }
+    let lastErrorMsg = "";
+    let successData = null;
+    let usedModel = "";
 
-    const candidate = result.candidates?.[0];
-    const parts = candidate?.content?.parts || [];
-    const rawText = parts.map(p => p.text || "").join("").trim();
-
-    if (!rawText) {
-      throw new Error("AI 回傳內容為空（可能觸發安全過濾或圖片格式異常）。");
-    }
-
-    const cleanedJson = rawText.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
-    const parsed = JSON.parse(cleanedJson);
-    let addedCount = 0;
-
-    if (Array.isArray(parsed.closed)) {
-      parsed.closed.forEach(t => {
-        const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
-        if (cleanT) {
-          APP_STATE.currentLogData.events.closed.push({ id: "evt_" + Date.now() + Math.random(), text: cleanT });
-          addedCount++;
+    for (let i = 0; i < attempts.length; i++) {
+      const target = attempts[i];
+      showLoader(`AI 辨識中 (${i + 1}/${attempts.length})：${target.label}...`);
+      try {
+        const response = await fetch(target.url, {
+          method: "POST",
+          headers: target.headers,
+          body: requestBody
+        });
+        const data = await response.json();
+        if (!response.ok || data.error) {
+          throw new Error(data.error?.message || `HTTP ${response.status}`);
         }
-      });
-    }
-    if (Array.isArray(parsed.open)) {
-      parsed.open.forEach(t => {
-        const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
-        if (cleanT) {
-          const finalT = cleanT.startsWith("(續前班)") ? cleanT : `(續前班)${cleanT}`;
-          APP_STATE.currentLogData.events.open.push({ id: "evt_" + Date.now() + Math.random(), text: finalT });
-          addedCount++;
-        }
-      });
+
+        let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+        rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+        successData = JSON.parse(rawText);
+        usedModel = target.label;
+        break;
+      } catch (err) {
+        console.warn(`[${target.label} 嘗試失敗]`, err.message);
+        lastErrorMsg = err.message;
+      }
     }
 
-    renderIncidentEvents(true);
     hideLoader();
-    alert(`AI 辨識完成！已成功匯入 ${addedCount} 筆通報事件，請核對內容是否正確。`);
+
+    if (!successData) {
+      alert(`AI 辨識失敗：請確認管理後台設定的 Gemini API Key 是否有效或未過期。\n(錯誤詳情：${lastErrorMsg})`);
+      return;
+    }
+
+    const closedItems = (Array.isArray(successData.closed) ? successData.closed : [])
+      .map(t => String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim())
+      .filter(Boolean);
+
+    const openItems = (Array.isArray(successData.open) ? successData.open : [])
+      .map(t => {
+        const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
+        if (!cleanT) return "";
+        return cleanT.startsWith("(續前班)") ? cleanT : `(續前班)${cleanT}`;
+      })
+      .filter(Boolean);
+
+    APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
+    document.getElementById("ai-model-used-tag").innerText = `辨識通道：${usedModel}`;
+    renderAiVerifyCards();
+    document.getElementById("ai-verify-panel").classList.remove("hidden");
   } catch (err) {
     hideLoader();
-    console.error("AI OCR Error:", err);
-    alert("AI 辨識失敗：" + err.message);
+    alert("AI 辨識發生未預期錯誤：" + err.message);
   }
+}
+
+function renderAiVerifyCards() {
+  const box = document.getElementById("ai-verify-cards");
+  if (!box || !APP_STATE.pendingAiEvents) return;
+  box.innerHTML = "";
+
+  const { closed, open } = APP_STATE.pendingAiEvents;
+  if (closed.length === 0 && open.length === 0) {
+    box.innerHTML = `<p class="text-xs text-slate-500">未在圖片中偵測到任何通報事件文字。</p>`;
+    return;
+  }
+
+  closed.forEach((txt, idx) => {
+    const row = document.createElement("div");
+    row.className = "flex items-start gap-2 bg-emerald-50 border border-emerald-200 p-2 rounded-lg";
+    row.innerHTML = `
+      <span class="px-1.5 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded mt-1 shrink-0">已結案</span>
+      <textarea rows="2" oninput="APP_STATE.pendingAiEvents.closed[${idx}] = this.value"
+        class="flex-1 text-xs p-1.5 border rounded bg-white">${escapeHtml(txt)}</textarea>
+      <button type="button" onclick="APP_STATE.pendingAiEvents.closed.splice(${idx}, 1); renderAiVerifyCards();" class="text-rose-500 hover:text-rose-700 p-1 text-xs">
+        <i class="fa-solid fa-trash"></i>
+      </button>
+    `;
+    box.appendChild(row);
+  });
+
+  open.forEach((txt, idx) => {
+    const row = document.createElement("div");
+    row.className = "flex items-start gap-2 bg-rose-50 border border-rose-200 p-2 rounded-lg";
+    row.innerHTML = `
+      <span class="px-1.5 py-0.5 bg-rose-600 text-white text-[10px] font-bold rounded mt-1 shrink-0">未結案</span>
+      <textarea rows="2" oninput="APP_STATE.pendingAiEvents.open[${idx}] = this.value"
+        class="flex-1 text-xs p-1.5 border rounded bg-white">${escapeHtml(txt)}</textarea>
+      <button type="button" onclick="APP_STATE.pendingAiEvents.open.splice(${idx}, 1); renderAiVerifyCards();" class="text-rose-500 hover:text-rose-700 p-1 text-xs">
+        <i class="fa-solid fa-trash"></i>
+      </button>
+    `;
+    box.appendChild(row);
+  });
+}
+
+function closeAiVerifyPanel() {
+  APP_STATE.pendingAiEvents = null;
+  document.getElementById("ai-verify-panel").classList.add("hidden");
+}
+
+function confirmImportAiEvents() {
+  if (!APP_STATE.pendingAiEvents) return;
+  const { closed, open } = APP_STATE.pendingAiEvents;
+
+  closed.forEach(t => {
+    if (t.trim()) {
+      APP_STATE.currentLogData.events.closed.push({ id: "evt_" + Date.now() + Math.random(), text: t.trim() });
+    }
+  });
+  open.forEach(t => {
+    if (t.trim()) {
+      APP_STATE.currentLogData.events.open.push({ id: "evt_" + Date.now() + Math.random(), text: t.trim() });
+    }
+  });
+
+  closeAiVerifyPanel();
+  renderIncidentEvents(true);
 }
 
 // --- 臨時通報事件新增與狀態流轉 ---
@@ -1557,7 +1655,6 @@ function buildDocxDocument(logData) {
     })]
   });
 
-  // 1. 檢核清單段落（完整保留富文本黃底、粗體與色彩）
   const checklistParas = (logData.checklist || []).map(item => {
     const box = item.checked ? "■" : "□";
     const itemHtml = item.labelHtml || escapeHtml(item.label || "");
@@ -1574,7 +1671,6 @@ function buildDocxDocument(logData) {
     return new Paragraph({ spacing: { before: 25, after: 25, line: 260 }, children });
   });
 
-  // 2. 鑰匙點交 4 欄對照表
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -1601,10 +1697,8 @@ function buildDocxDocument(logData) {
     keyRows.push(new TableRow({ children: cells }));
   }
 
-  // 3. 常駐交接事項
   const handoverParas = parseRichHtmlToDocxParagraphs(logData.handoverHtml, SZ_BODY);
 
-  // 4. 當班巡檢表格
   const patrolSub = logData.patrolSubtitle || CONFIG.DEFAULT_PATROL_SUBTITLE;
   const patrolRows = [
     new TableRow({
@@ -2085,8 +2179,9 @@ async function batchExportSelected() {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制（含常用通報單位設定） ===
-// 功能說明：審核註冊人員、控制臨時免審核開關、指派管理員與管理常用通報單位清單。
+// === [模組 11] 管理員後台控制（含共用 Gemini Key 與常用通報單位設定） ===
+// 功能說明：審核註冊人員、控制臨時免審核開關、管理雲端共用 Gemini API Key、
+//          指派管理員與管理常用通報單位清單。
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
@@ -2099,6 +2194,9 @@ async function loadAdminDashboard() {
       APP_STATE.reportUnits = sysSnap.data().reportUnits;
     }
     renderAdminUnitsList();
+
+    // 載入雲端共用 Gemini API Key 顯示於管理後台
+    document.getElementById("admin-gemini-key-input").value = APP_STATE.sharedGeminiApiKey || "";
 
     const usersSnap = await db.collection("users").orderBy("createdAt", "desc").get();
     const tbody = document.getElementById("admin-users-tbody");
@@ -2134,6 +2232,24 @@ async function loadAdminDashboard() {
   } catch (err) {
     hideLoader();
     alert("載入管理後台失敗：" + err.message);
+  }
+}
+
+async function adminSaveGeminiApiKey() {
+  const newKey = document.getElementById("admin-gemini-key-input").value.trim();
+  if (!newKey) {
+    alert("請輸入有效的 Gemini API Key！");
+    return;
+  }
+  showLoader("正在將共用 Gemini API Key 儲存至 Firebase...");
+  try {
+    await db.collection("settings").doc("global").set({ geminiApiKey: newKey }, { merge: true });
+    APP_STATE.sharedGeminiApiKey = newKey;
+    hideLoader();
+    alert("共用 Gemini API Key 已成功更新至 Firebase！所有值班同仁皆可直接使用 AI 辨識。");
+  } catch (err) {
+    hideLoader();
+    alert("儲存失敗：" + err.message);
   }
 }
 
