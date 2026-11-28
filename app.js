@@ -14,7 +14,7 @@ const db = firebase.firestore();
 // === [模組 2] 全域狀態管理 ===
 // 功能說明：追蹤目前登入使用者資料、2FA 驗證狀態、共用 Gemini API Key 與動態清單。
 // ============================================================================
-const FALLBACK_SHARED_GEMINI_KEY = "AQ.Ab8RN6KwNSU3gzCMzC1UxIGgGbesY0fzixo9Eqjimn-D_z2nFA";
+const FALLBACK_SHARED_GEMINI_KEY = "";
 
 let APP_STATE = {
   currentUser: null,
@@ -37,6 +37,7 @@ let APP_STATE = {
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
 const SESSION_KEY_2FA_TRUST = "tya_duty_2fa_trust_v1";
+const LOCAL_OVERRIDE_GEMINI_KEY = "tya_duty_local_gemini_key_v1";
 
 // ============================================================================
 // === [模組 3] 工具函式與 UI 輔助 ===
@@ -419,16 +420,13 @@ async function loadGlobalSettings() {
       }
       if (data.geminiApiKey && data.geminiApiKey.trim()) {
         APP_STATE.sharedGeminiApiKey = data.geminiApiKey.trim();
-      } else if (APP_STATE.userProfile?.role === "admin") {
-        await sysRef.set({ geminiApiKey: FALLBACK_SHARED_GEMINI_KEY }, { merge: true });
       }
-    } else if (APP_STATE.userProfile?.role === "admin") {
-      await sysRef.set({ geminiApiKey: FALLBACK_SHARED_GEMINI_KEY }, { merge: true });
     }
   } catch (e) {
     console.warn("讀取全域設定失敗，使用預設值:", e);
   }
   renderReportUnitDropdown();
+  updateAiKeyBadgeStatus();
 }
 
 function renderReportUnitDropdown() {
@@ -689,7 +687,7 @@ async function loadPreviousShiftData() {
 // ============================================================================
 // === [模組 7] 日誌五大區塊渲染與互動邏輯 ===
 // 功能說明：渲染可富文本編輯檢核表、動態鑰匙點交表格、多元條列黃底編輯器、
-//          GAS 代理 AI 圖片辨識與現場照片三格併排上傳。
+//          AI 圖片辨識工作台與現場照片三格併排上傳。
 // ============================================================================
 function renderLogEditorUI(enableEdit) {
   const data = APP_STATE.currentLogData;
@@ -702,6 +700,7 @@ function renderLogEditorUI(enableEdit) {
     modeBadge.innerText = `編輯模式：${formatROCDate(data.date)} ${data.shift}`;
     document.getElementById("btn-save-log").classList.remove("hidden");
     document.querySelectorAll(".edit-only-btn").forEach(el => el.classList.remove("hidden"));
+    updateAiKeyBadgeStatus();
   } else {
     modeBadge.className = "px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800";
     modeBadge.innerText = "唯讀瀏覽模式（請按「進入填報」以修改內容）";
@@ -1048,85 +1047,312 @@ function autoFormatReport(type) {
   APP_STATE.currentLogData.supervisorReport[type] = el.value;
 }
 
-// --- 透過 Google Apps Script 代理呼叫 Gemini 視覺辨識（完全繞過公司內網防火牆限制） ---
+// ============================================================================
+// === AI 圖片辨識工作區（參考訂便當系統架構 + 內網防火牆自動轉走 GAS 容錯） ===
+// ============================================================================
+let AI_SCAN_STATE = {
+  base64Data: null,
+  mimeType: "image/jpeg"
+};
+
+function getEffectiveGeminiApiKey() {
+  const localKey = (localStorage.getItem(LOCAL_OVERRIDE_GEMINI_KEY) || "").trim();
+  if (localKey) return localKey;
+  return (APP_STATE.sharedGeminiApiKey || "").trim();
+}
+
+function updateAiKeyBadgeStatus() {
+  const badge = document.getElementById("ai-firebase-key-badge");
+  if (!badge) return;
+  const localKey = (localStorage.getItem(LOCAL_OVERRIDE_GEMINI_KEY) || "").trim();
+  const sharedKey = (APP_STATE.sharedGeminiApiKey || "").trim();
+  if (localKey) {
+    badge.innerText = "使用本機臨時金鑰";
+    badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800";
+  } else if (sharedKey && sharedKey.startsWith("AIza")) {
+    badge.innerText = "雲端共用金鑰已就緒";
+    badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
+  } else if (sharedKey) {
+    badge.innerText = "已載入自訂金鑰";
+    badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-sky-100 text-sky-800";
+  } else {
+    badge.innerText = "尚未設定金鑰";
+    badge.className = "text-[11px] px-2 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800";
+  }
+}
+
+function toggleLocalKeyOverride() {
+  const bar = document.getElementById("local-key-override-bar");
+  bar.classList.toggle("hidden");
+  document.getElementById("local-gemini-key-input").value = localStorage.getItem(LOCAL_OVERRIDE_GEMINI_KEY) || "";
+}
+
+function saveLocalOverrideKey() {
+  const val = document.getElementById("local-gemini-key-input").value.trim();
+  if (!val) {
+    alert("請先貼上 API Key！");
+    return;
+  }
+  localStorage.setItem(LOCAL_OVERRIDE_GEMINI_KEY, val);
+  updateAiKeyBadgeStatus();
+  document.getElementById("local-key-override-bar").classList.add("hidden");
+  alert("已套用本機臨時金鑰！");
+}
+
+function clearLocalOverrideKey() {
+  localStorage.removeItem(LOCAL_OVERRIDE_GEMINI_KEY);
+  document.getElementById("local-gemini-key-input").value = "";
+  updateAiKeyBadgeStatus();
+  document.getElementById("local-key-override-bar").classList.add("hidden");
+  alert("已恢復使用 Firebase 雲端共用金鑰！");
+}
+
 function initAiPasteListener() {
-  window.addEventListener("paste", async (e) => {
+  updateAiKeyBadgeStatus();
+
+  window.addEventListener("paste", (e) => {
     if (!APP_STATE.isEditMode) return;
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
       if (item.type.startsWith("image/")) {
         const file = item.getAsFile();
-        if (file) {
-          await processAiImageOcr(file);
-        }
+        if (file) prepareAiPreviewFile(file);
         break;
       }
     }
   });
+
+  const dropZone = document.getElementById("ai-drop-zone");
+  if (dropZone) {
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("border-indigo-600", "bg-indigo-50");
+    });
+    dropZone.addEventListener("dragleave", () => {
+      dropZone.classList.remove("border-indigo-600", "bg-indigo-50");
+    });
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("border-indigo-600", "bg-indigo-50");
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        prepareAiPreviewFile(e.dataTransfer.files[0]);
+      }
+    });
+  }
 }
 
-async function handleAiImageOcrUpload(event) {
+function handleAiImageOcrUpload(event) {
   const file = event.target.files?.[0];
   if (!file) return;
-  await processAiImageOcr(file);
+  prepareAiPreviewFile(file);
   event.target.value = "";
 }
 
-async function processAiImageOcr(file) {
-  const apiKey = (APP_STATE.sharedGeminiApiKey || "").trim();
+async function prepareAiPreviewFile(file) {
+  if (!file.type.startsWith("image/")) {
+    alert("請上傳圖片格式檔案！");
+    return;
+  }
+  const compressed = await compressImageToDataUrl(file, 1600, 0.92);
+  AI_SCAN_STATE.base64Data = compressed.dataUrl.split(",")[1];
+  AI_SCAN_STATE.mimeType = "image/jpeg";
+
+  document.getElementById("ai-image-preview").src = compressed.dataUrl;
+  document.getElementById("ai-drop-zone").classList.add("hidden");
+  document.getElementById("ai-preview-box").classList.remove("hidden");
+  updateAiKeyBadgeStatus();
+}
+
+function removeAiPreviewImage() {
+  AI_SCAN_STATE.base64Data = null;
+  document.getElementById("ai-file-input").value = "";
+  document.getElementById("ai-preview-box").classList.add("hidden");
+  document.getElementById("ai-drop-zone").classList.remove("hidden");
+}
+
+// 動態獲取當前 API Key 真正支援視覺生成的有效模型清單（同訂便當系統）
+async function getAvailableGeminiModels(apiKey) {
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    const data = await res.json();
+    if (data.models && Array.isArray(data.models)) {
+      const valid = data.models
+        .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes("generateContent"))
+        .map(m => m.name.replace("models/", ""));
+
+      const priority = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-flash-latest"];
+      const sorted = [];
+      priority.forEach(p => { if (valid.includes(p)) sorted.push(p); });
+      valid.forEach(v => {
+        if (!sorted.includes(v) && v.includes("gemini") && v.includes("flash")) sorted.push(v);
+      });
+      if (sorted.length > 0) return sorted;
+    }
+  } catch (e) {
+    console.warn("動態獲取模型清單失敗（可能受內網防火牆限制），使用備用清單:", e);
+  }
+  return ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+}
+
+async function startAiDutyOcrScan() {
+  const apiKey = getEffectiveGeminiApiKey();
   if (!apiKey) {
-    alert("系統尚未設定共用 Gemini API Key，請聯繫管理員於後台填入！");
+    alert("尚未設定 Gemini API Key，請聯繫管理員於後台填入，或點選「臨時切換本機金鑰」貼上！");
+    return;
+  }
+  if (!AI_SCAN_STATE.base64Data) {
+    alert("請先選擇或貼上截圖！");
     return;
   }
 
-  showLoader("正在透過雲端服務進行 AI 截圖辨識...");
-  try {
-    const compressed = await compressImageToDataUrl(file, 1600, 0.92);
-    const base64Data = compressed.dataUrl.split(",")[1];
+  const btn = document.getElementById("btn-start-ai-scan");
+  const btnTxt = document.getElementById("btn-ai-scan-text");
+  btn.disabled = true;
+  btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在查詢可用模型...`;
 
-    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "ai_ocr_events",
-        apiKey: apiKey,
-        imageBase64: base64Data
-      })
-    });
+  const promptText =
+    "你是一個專業的繁體中文文件辨識器。這是一張桃園國際機場公司工程處值班日誌的『臨時通報事件』截圖。\n" +
+    "請分析圖片中『已結案：』與『未結案：』底下的每一條事件內容，輸出純 JSON 格式，不要包含任何 markdown 標記。\n" +
+    "資料結構規定如下：\n" +
+    "{\n" +
+    '  "closed": ["已結案事件1", "已結案事件2"],\n' +
+    '  "open": ["未結案事件1", "未結案事件2"]\n' +
+    "}\n" +
+    "辨識規則：\n" +
+    "1. 自動去除每條開頭的流水編號（例如 1. 2. 3.）。\n" +
+    "2. 若某筆事件在圖片中缺少日期、時間、通報單位或處理進度等任一部分，請勿報錯或跳過，直接在該缺少的位置補上「(未填寫)」即可。\n" +
+    "3. 若某區塊底下沒有任何事件，請回傳空陣列 []。";
 
-    const rawText = await res.text();
-    if (rawText.trim().startsWith("<")) {
-      throw new Error("GAS 後端回傳 HTML 頁面，請確認 Code.gs 已更新並部署為「新版本」。");
+  const candidateModels = await getAvailableGeminiModels(apiKey);
+  let lastError = "";
+  let parsedResult = null;
+  let usedModel = "";
+  let isNetworkBlocked = false;
+
+  // 第一階段：優先嘗試瀏覽器直連（同訂便當系統，速度最快）
+  for (let i = 0; i < candidateModels.length; i++) {
+    const modelName = candidateModels[i];
+    btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${modelName} 辨識中 (${i + 1}/${candidateModels.length})...`;
+
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: promptText },
+              { inline_data: { mime_type: AI_SCAN_STATE.mimeType, data: AI_SCAN_STATE.base64Data } }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            response_mime_type: "application/json"
+          }
+        })
+      });
+
+      const data = await response.json();
+      if (data.error) {
+        throw new Error(data.error.message || `HTTP ${response.status}`);
+      }
+
+      let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+      rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+      parsedResult = JSON.parse(rawText);
+      usedModel = `${modelName} (直連)`;
+      break;
+    } catch (err) {
+      console.warn(`[直連模型 ${modelName} 失敗]`, err);
+      lastError = `${modelName}: ${err.message}`;
+      if (err.name === "TypeError" || err.message.includes("Failed to fetch")) {
+        isNetworkBlocked = true;
+        break; // 偵測到內網防火牆阻擋直接連線，立刻轉走 GAS 通道
+      }
     }
-
-    const data = JSON.parse(rawText);
-    hideLoader();
-
-    if (!data.success) {
-      alert(`AI 辨識失敗：\n${data.message || "未知錯誤"}`);
-      return;
-    }
-
-    const closedItems = (Array.isArray(data.closed) ? data.closed : [])
-      .map(t => String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim())
-      .filter(Boolean);
-
-    const openItems = (Array.isArray(data.open) ? data.open : [])
-      .map(t => {
-        const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
-        if (!cleanT) return "";
-        return cleanT.startsWith("(續前班)") ? cleanT : `(續前班)${cleanT}`;
-      })
-      .filter(Boolean);
-
-    APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
-    document.getElementById("ai-model-used-tag").innerText = `辨識通道：${data.model || "Gemini Vision"}`;
-    renderAiVerifyCards();
-    document.getElementById("ai-verify-panel").classList.remove("hidden");
-  } catch (err) {
-    hideLoader();
-    alert("AI 辨識作業失敗：" + err.message);
   }
+
+  // 第二階段：若偵測到公司內網防火牆阻擋直連，自動切換透過 GAS 代理轉傳
+  if (!parsedResult && isNetworkBlocked && CONFIG.GAS_WEB_APP_URL) {
+    btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 偵測到內網限制，切換雲端代理通道辨識中...`;
+    try {
+      const gasRes = await fetch(CONFIG.GAS_WEB_APP_URL, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "ai_ocr_events",
+          apiKey: apiKey,
+          imageBase64: AI_SCAN_STATE.base64Data
+        })
+      });
+      const gasData = await gasRes.json();
+      if (gasData.success) {
+        parsedResult = { closed: gasData.closed || [], open: gasData.open || [] };
+        usedModel = `${gasData.model || "Gemini"} (GAS代理)`;
+      } else {
+        lastError = gasData.message || "GAS 代理呼叫失敗";
+      }
+    } catch (gasErr) {
+      lastError = "GAS 代理連線失敗: " + gasErr.message;
+    }
+  }
+
+  btn.disabled = false;
+  btnTxt.innerHTML = `<i class="fa-solid fa-robot"></i> 開始進行 AI 截圖辨識`;
+
+  if (!parsedResult) {
+    alert(`AI 辨識失敗：\n${lastError}\n\n請確認管理後台設定的 API Key 是否為 Google Cloud Console 產生的標準「AIzaSy...」金鑰。`);
+    return;
+  }
+
+  const closedItems = (Array.isArray(parsedResult.closed) ? parsedResult.closed : [])
+    .map(t => String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim())
+    .filter(Boolean);
+
+  const openItems = (Array.isArray(parsedResult.open) ? parsedResult.open : [])
+    .map(t => {
+      const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
+      if (!cleanT) return "";
+      return cleanT.startsWith("(續前班)") ? cleanT : `(續前班)${cleanT}`;
+    })
+    .filter(Boolean);
+
+  APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
+  document.getElementById("ai-model-used-tag").innerText = `通道：${usedModel}`;
+  document.getElementById("ai-json-editor").value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);
+  renderAiVerifyCards();
+  switchAiResultTab("card");
+  document.getElementById("ai-verify-panel").classList.remove("hidden");
+}
+
+function switchAiResultTab(tab) {
+  const cardWrap = document.getElementById("ai-verify-cards");
+  const jsonWrap = document.getElementById("ai-verify-json-wrap");
+  const btnCard = document.getElementById("ai-tab-card");
+  const btnJson = document.getElementById("ai-tab-json");
+
+  if (tab === "card") {
+    cardWrap.classList.remove("hidden");
+    jsonWrap.classList.add("hidden");
+    btnCard.className = "px-2.5 py-1 rounded bg-white text-indigo-900 shadow";
+    btnJson.className = "px-2.5 py-1 rounded text-slate-500 hover:text-slate-800";
+  } else {
+    cardWrap.classList.add("hidden");
+    jsonWrap.classList.remove("hidden");
+    btnCard.className = "px-2.5 py-1 rounded text-slate-500 hover:text-slate-800";
+    btnJson.className = "px-2.5 py-1 rounded bg-white text-indigo-900 shadow";
+  }
+}
+
+function syncAiFromRawJson() {
+  try {
+    const parsed = JSON.parse(document.getElementById("ai-json-editor").value);
+    if (parsed && Array.isArray(parsed.closed) && Array.isArray(parsed.open)) {
+      APP_STATE.pendingAiEvents = parsed;
+      renderAiVerifyCards();
+    }
+  } catch (_) {}
 }
 
 function renderAiVerifyCards() {
@@ -1145,9 +1371,9 @@ function renderAiVerifyCards() {
     row.className = "flex items-start gap-2 bg-emerald-50 border border-emerald-200 p-2 rounded-lg";
     row.innerHTML = `
       <span class="px-1.5 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded mt-1 shrink-0">已結案</span>
-      <textarea rows="2" oninput="APP_STATE.pendingAiEvents.closed[${idx}] = this.value"
+      <textarea rows="2" oninput="APP_STATE.pendingAiEvents.closed[${idx}] = this.value; document.getElementById('ai-json-editor').value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);"
         class="flex-1 text-xs p-1.5 border rounded bg-white">${escapeHtml(txt)}</textarea>
-      <button type="button" onclick="APP_STATE.pendingAiEvents.closed.splice(${idx}, 1); renderAiVerifyCards();" class="text-rose-500 hover:text-rose-700 p-1 text-xs">
+      <button type="button" onclick="APP_STATE.pendingAiEvents.closed.splice(${idx}, 1); renderAiVerifyCards(); document.getElementById('ai-json-editor').value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);" class="text-rose-500 hover:text-rose-700 p-1 text-xs">
         <i class="fa-solid fa-trash"></i>
       </button>
     `;
@@ -1159,9 +1385,9 @@ function renderAiVerifyCards() {
     row.className = "flex items-start gap-2 bg-rose-50 border border-rose-200 p-2 rounded-lg";
     row.innerHTML = `
       <span class="px-1.5 py-0.5 bg-rose-600 text-white text-[10px] font-bold rounded mt-1 shrink-0">未結案</span>
-      <textarea rows="2" oninput="APP_STATE.pendingAiEvents.open[${idx}] = this.value"
+      <textarea rows="2" oninput="APP_STATE.pendingAiEvents.open[${idx}] = this.value; document.getElementById('ai-json-editor').value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);"
         class="flex-1 text-xs p-1.5 border rounded bg-white">${escapeHtml(txt)}</textarea>
-      <button type="button" onclick="APP_STATE.pendingAiEvents.open.splice(${idx}, 1); renderAiVerifyCards();" class="text-rose-500 hover:text-rose-700 p-1 text-xs">
+      <button type="button" onclick="APP_STATE.pendingAiEvents.open.splice(${idx}, 1); renderAiVerifyCards(); document.getElementById('ai-json-editor').value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);" class="text-rose-500 hover:text-rose-700 p-1 text-xs">
         <i class="fa-solid fa-trash"></i>
       </button>
     `;
@@ -1172,6 +1398,7 @@ function renderAiVerifyCards() {
 function closeAiVerifyPanel() {
   APP_STATE.pendingAiEvents = null;
   document.getElementById("ai-verify-panel").classList.add("hidden");
+  removeAiPreviewImage();
 }
 
 function confirmImportAiEvents() {
@@ -1460,13 +1687,7 @@ async function saveSupervisorReport() {
 
 // ============================================================================
 // === [模組 9] 公文原版樣式 Word (.docx) 匯出（粗外框線＋正反雙面強制分頁） ===
-// 功能說明：
-//   1. 最外側包覆 2.25pt 粗黑框線，文字放大為 10.5pt 微軟正黑體。
-//   2. 支援接班例行檢核項目與常駐交接事項之黃底高亮、粗體、色彩完整還原。
-//   3. A4 正面：標題 ＋「一、接班例行檢核」＋「二、當班巡檢紀錄」。
-//   4. A4 背面（強制分頁）：「三、空側監造回報」＋「四、臨時通報事件（含三格照片）」＋「加高蓋職章欄位」。
 // ============================================================================
-
 function parseInlineHtmlToRuns(html, baseFontSize = 21, prefixText = "") {
   const { TextRun } = window.docx;
   const container = document.createElement("div");
@@ -2176,6 +2397,7 @@ async function adminSaveGeminiApiKey() {
   try {
     await db.collection("settings").doc("global").set({ geminiApiKey: newKey }, { merge: true });
     APP_STATE.sharedGeminiApiKey = newKey;
+    updateAiKeyBadgeStatus();
     hideLoader();
     alert("共用 Gemini API Key 已成功更新至 Firebase！所有值班同仁皆可直接使用 AI 辨識。");
   } catch (err) {
