@@ -12,6 +12,8 @@
   <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
   <!-- FileSaver.js 下載檔案 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <!-- JSZip 批次匯出壓縮成 ZIP -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <!-- heic2any 支援 iPhone HEIC/HEIF 照片轉檔 -->
   <script src="https://unpkg.com/heic2any@0.0.4/dist/heic2any.min.js"></script>
   <link rel="stylesheet" href="style.css" />
@@ -198,7 +200,7 @@
       <!-- A4 雙面列印分頁結構提示 -->
       <div class="mt-3 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs gap-2">
         <span class="text-slate-600">
-          <i class="fa-solid fa-print mr-1 text-sky-600"></i>Word 匯出採公文粗外框版面：<strong>正面</strong>（接班例行檢核＋當班巡檢紀錄）／ <strong>背面</strong>（空側監造回報＋臨時通報事件＋照片＋蓋職章欄）
+          <i class="fa-solid fa-print mr-1 text-sky-600"></i>Word 匯出採公文粗外框版面：<strong>正面</strong>（接班例行檢核＋當班巡檢紀錄）／ <strong>背面</strong>（空側監造回報＋臨時通報事件＋雙列簽章欄）／ <strong>第 3~4 頁</strong>（現場照片 2 張並排）
         </span>
         <span id="page-capacity-text" class="font-mono font-bold text-emerald-700">雙面列印配置就緒</span>
       </div>
@@ -309,9 +311,9 @@
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2.5 py-1 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900"><i class="fa-solid fa-highlighter mr-1 text-amber-600"></i>黃底標記</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
                 <span class="text-slate-400">|</span>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#1e293b')" class="px-2 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-800">黑字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#1e293b')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs text-slate-800">黑字</button>
                 <span class="text-slate-400">|</span>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('insertOrderedList')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold"><i class="fa-solid fa-list-ol"></i> 1.2.3</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('insertUnorderedList')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border rounded text-xs font-semibold"><i class="fa-solid fa-list-ul"></i> 圓點</button>
@@ -363,7 +365,7 @@
             <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
               <div class="flex items-center justify-between mb-2">
                 <span class="font-bold text-sm text-slate-800">土木 3 號回報內容</span>
-                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
+                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded" title="統一半形括號並自動將短細項合併同行">
                   <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
                 </button>
               </div>
@@ -388,7 +390,7 @@
           </div>
           <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-4">
 
-            <!-- AI 圖片辨識工作區（參考訂便當系統架構：支援拖曳/貼上/預覽/動態模型偵測/雙向校對/內網自動容錯） -->
+            <!-- AI 圖片辨識工作區 -->
             <div id="ai-ocr-box" class="edit-only-btn hidden bg-indigo-50/80 border border-indigo-200 rounded-xl p-4 space-y-3.5">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200/80 pb-2.5">
                 <div>
@@ -406,7 +408,7 @@
 
               <!-- 選用：本機臨時覆寫 API Key -->
               <div id="local-key-override-bar" class="hidden flex flex-col sm:flex-row gap-2 bg-white p-2.5 rounded-lg border border-indigo-200">
-                <input type="password" id="local-gemini-key-input" placeholder="貼上您的 Google Gemini API Key (AIzaSy...)" class="flex-1 px-3 py-1.5 text-xs font-mono border rounded-lg" />
+                <input type="password" id="local-gemini-key-input" placeholder="貼上您的 Google Gemini API Key..." class="flex-1 px-3 py-1.5 text-xs font-mono border rounded-lg" />
                 <button type="button" onclick="saveLocalOverrideKey()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg">套用至本機</button>
                 <button type="button" onclick="clearLocalOverrideKey()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg">恢復雲端共用</button>
               </div>
@@ -414,7 +416,7 @@
               <!-- 拖曳 / 選擇檔案區 -->
               <div id="ai-drop-zone" onclick="document.getElementById('ai-file-input').click()"
                 class="border-2 border-dashed border-indigo-300 hover:border-indigo-500 bg-white/80 rounded-xl p-5 text-center cursor-pointer transition">
-                <input type="file" id="ai-file-input" accept="image/*" class="hidden" onchange="handleAiImageOcrUpload(event)" />
+                <input type="file" id="ai-file-input" accept="image/*,.heic,.heif" class="hidden" onchange="handleAiImageOcrUpload(event)" />
                 <div class="space-y-1.5">
                   <i class="fa-solid fa-cloud-arrow-up text-2xl text-indigo-500"></i>
                   <p class="text-xs sm:text-sm font-bold text-slate-700">點擊選擇前一班日誌截圖、拖曳至此，或直接 Ctrl+V 貼上</p>
@@ -437,7 +439,7 @@
                 </button>
               </div>
 
-              <!-- AI 辨識結果雙模式校對區（視覺化卡片 / 原始 JSON） -->
+              <!-- AI 辨識結果雙模式校對區 -->
               <div id="ai-verify-panel" class="hidden bg-white border border-emerald-300 rounded-xl p-3.5 space-y-3 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                   <div class="flex items-center gap-2">
@@ -455,10 +457,8 @@
                   </div>
                 </div>
 
-                <!-- 卡片校對容器 -->
                 <div id="ai-verify-cards" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
 
-                <!-- 原始 JSON 校對容器 -->
                 <div id="ai-verify-json-wrap" class="hidden">
                   <textarea id="ai-json-editor" rows="8" oninput="syncAiFromRawJson()"
                     class="w-full bg-slate-900 text-emerald-400 font-mono text-xs p-3 rounded-lg border border-slate-700 leading-relaxed"></textarea>
@@ -517,6 +517,7 @@
                   <i class="fa-solid fa-plus mr-1"></i>加入事件清單
                 </button>
               </div>
+            </div>
 
             <!-- 已結案清單 -->
             <div>
@@ -534,8 +535,8 @@
             <div class="pt-4 border-t border-slate-200">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
-                  <h4 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-camera mr-1.5 text-sky-600"></i>現場處理照片紀錄（匯出 Word 時自動每行三張併排於粗外框線內）</h4>
-                  <p class="text-xs text-slate-500">建議上傳 3 張或 6 張現場照片，系統將自動壓縮並等寬三等分排版。</p>
+                  <h4 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-camera mr-1.5 text-sky-600"></i>現場處理照片紀錄（匯出 Word 時獨立排於第 3、4 頁，每行兩張大圖並排）</h4>
+                  <p class="text-xs text-slate-500">支援 JPG、PNG 及 iPhone HEIC/HEIF 照片自動轉檔壓縮。</p>
                 </div>
                 <label class="edit-only-btn hidden cursor-pointer px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg shadow-sm transition">
                   <i class="fa-solid fa-upload mr-1"></i>上傳現場照片（可多選）
@@ -547,17 +548,15 @@
           </div>
         </div>
 
-        <!-- ==================== [背面區塊 5] 簽名欄位預覽 ==================== -->
+        <!-- ==================== [背面區塊 5] 簽名欄位預覽（雙列四格構造） ==================== -->
         <div class="border-2 border-slate-800 rounded-lg bg-slate-50 overflow-hidden">
+          <div class="grid grid-cols-2 text-center border-b border-slate-800 bg-white">
+            <div class="border-r border-slate-800 py-2 font-bold text-sm text-slate-800">值班人員</div>
+            <div class="py-2 font-bold text-sm text-slate-800">接班人員</div>
+          </div>
           <div class="grid grid-cols-2 text-center">
-            <div class="border-r border-slate-400 p-4">
-              <p class="font-bold text-sm text-slate-800 text-left">值班人員：</p>
-              <div class="h-24 flex items-center justify-center text-xs text-slate-400">（A4 背面加高蓋職章區）</div>
-            </div>
-            <div class="p-4">
-              <p class="font-bold text-sm text-slate-800 text-left">接班人員：</p>
-              <div class="h-24 flex items-center justify-center text-xs text-slate-400">（A4 背面加高蓋職章區）</div>
-            </div>
+            <div class="border-r border-slate-800 h-24 flex items-center justify-center text-xs text-slate-400">（蓋職章區）</div>
+            <div class="h-24 flex items-center justify-center text-xs text-slate-400">（蓋職章區）</div>
           </div>
         </div>
         <p class="text-right text-xs text-slate-500 mt-1">(雙面列印)</p>
@@ -588,14 +587,14 @@
         <div>
           <div class="flex justify-between items-center mb-1.5">
             <label class="font-bold text-sm text-slate-800">土木 3 號工作報告內容</label>
-            <button type="button" onclick="autoFormatSupervisorField('civil')" class="text-xs text-indigo-600 hover:underline">整理排版</button>
+            <button type="button" onclick="autoFormatSupervisorField('civil')" class="text-xs text-indigo-600 hover:underline font-bold">一鍵整理排版</button>
           </div>
           <textarea id="sup-civil-text" rows="10" placeholder="請輸入土木維護監造各維護標工作報告內容..." class="w-full p-3 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
         </div>
         <div>
           <div class="flex justify-between items-center mb-1.5">
             <label class="font-bold text-sm text-slate-800">動力 10 號工作報告內容</label>
-            <button type="button" onclick="autoFormatSupervisorField('power')" class="text-xs text-indigo-600 hover:underline">整理排版</button>
+            <button type="button" onclick="autoFormatSupervisorField('power')" class="text-xs text-indigo-600 hover:underline font-bold">一鍵整理排版</button>
           </div>
           <textarea id="sup-power-text" rows="10" placeholder="請輸入燈光/電力監造巡檢與查證工作內容..." class="w-full p-3 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
         </div>
@@ -612,17 +611,31 @@
     <section id="view-history" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
         <div>
-          <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保留 30 天以上）</h2>
-          <p class="text-xs text-slate-500 mt-1">點選班別按鈕可載入檢視，或勾選多筆班別進行批次 Word 匯出。</p>
+          <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保存 180 天 / 半年）</h2>
+          <p class="text-xs text-slate-500 mt-1">支援上傳 PDF 或圖片班表自動帶入每日值班人員；勾選跨月多筆班別可一鍵打包為 ZIP 下載。</p>
         </div>
-        <div class="flex items-center gap-2">
-          <button onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold"><i class="fa-solid fa-chevron-left"></i></button>
-          <span id="calendar-month-label" class="font-bold text-base px-2"></span>
-          <button onclick="changeCalendarMonth(1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold"><i class="fa-solid fa-chevron-right"></i></button>
-          <button onclick="batchExportSelected()" class="ml-2 px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg shadow">
-            <i class="fa-solid fa-file-export mr-1"></i>匯出已勾選 (<span id="batch-count">0</span>)
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- 上傳班表 AI 辨識按鈕 -->
+          <label class="cursor-pointer px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
+            <i class="fa-solid fa-file-arrow-up mr-1"></i>上傳班表自動填入 (PDF/圖檔)
+            <input type="file" accept=".pdf,image/*,.heic,.heif" onchange="handleRosterFileUpload(event)" class="hidden" />
+          </label>
+          <button type="button" onclick="selectAllCurrentMonthLogs()" class="px-3 py-1.5 bg-sky-100 hover:bg-sky-200 text-sky-800 text-xs font-bold rounded-lg border border-sky-300">
+            全選本月
+          </button>
+          <button type="button" onclick="clearAllBatchSelections()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-300">
+            清除全選
+          </button>
+          <button onclick="batchExportSelected()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow">
+            <i class="fa-solid fa-file-zipper mr-1"></i>打包 ZIP 匯出 (<span id="batch-count">0</span>)
           </button>
         </div>
+      </div>
+
+      <div class="flex items-center justify-center gap-3 pb-1">
+        <button onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold"><i class="fa-solid fa-chevron-left"></i> 上個月</button>
+        <span id="calendar-month-label" class="font-bold text-base px-4"></span>
+        <button onclick="changeCalendarMonth(1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold">下個月 <i class="fa-solid fa-chevron-right"></i></button>
       </div>
 
       <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold text-slate-500 py-1">
@@ -651,12 +664,12 @@
         </div>
       </div>
 
-      <!-- 全體同仁共用 Gemini API Key 設定（存於 Firestore settings/global，預設密碼遮罩隱藏明碼） -->
+      <!-- 全體同仁共用 Gemini API Key 設定（預設密碼遮罩隱藏明碼） -->
       <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="font-bold text-sm text-indigo-950"><i class="fa-solid fa-key mr-1.5 text-indigo-600"></i>全體同仁共用 Gemini AI 圖片辨識金鑰設定（雲端統一派發）</h3>
-            <p class="text-xs text-indigo-700">金鑰已加密遮罩保護，儲存後所有值班同仁皆可直接使用 AI 截圖辨識。</p>
+            <p class="text-xs text-indigo-700">金鑰已加密遮罩保護，儲存後所有值班同仁皆可直接使用 AI 截圖辨識與班表解析。</p>
           </div>
           <span id="admin-key-status-tag" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800">已設定雲端金鑰</span>
         </div>
