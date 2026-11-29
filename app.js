@@ -706,7 +706,7 @@ function updateWordPageEstimate() {
   const openLines = (d.events?.open?.length ? d.events.open : [{ text: "無" }])
     .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.3;
   const p2TextTotal = civilLines + powerLines + closedLines + openLines;
-  const p2Pages = p2TextTotal > 42 ? 2 : 1;
+  const p2Pages = p2TextTotal > 48 ? 2 : 1;
 
   const photoCount = (d.eventPhotos || []).length;
   const photoPages = photoCount > 0 ? Math.ceil(photoCount / 4) : 0;
@@ -719,7 +719,7 @@ function updateWordPageEstimate() {
     badge.innerText = `預估匯出 Word：${totalPages} 面（符合雙面一張 A4）`;
   } else {
     badge.className = "font-bold text-rose-600";
-    const overflowLines = Math.max(0, Math.ceil(p2TextTotal - 42));
+    const overflowLines = Math.max(0, Math.ceil(p2TextTotal - 48));
     const detailNote = photoPages > 0
       ? `本文 ${textPages} 面 ＋ 照片 ${photoPages} 面`
       : `第 2 面約超出 ${overflowLines} 行，建議點擊一鍵排版或精簡文字`;
@@ -2389,7 +2389,18 @@ function buildDocxDocument(logData) {
               makePara("接班例行檢核：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 8, after: 14 } }),
               ...checklistParas,
               new Paragraph({ spacing: { before: 15, after: 0 }, children: [] }),
-              new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows }),
+              new Table({
+                width: { size: 100, type: WidthType.PERCENTAGE },
+                borders: {
+                  top: thinBorder,
+                  bottom: thinBorder,
+                  left: thinBorder,
+                  right: thinBorder,
+                  insideHorizontal: thinBorder,
+                  insideVertical: thinBorder
+                },
+                rows: keyRows
+              }),
               new Paragraph({
                 spacing: { before: 0, after: 0, line: 60 },
                 children: [new TextRun({ text: "", size: 2 })]
