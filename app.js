@@ -31,7 +31,7 @@ let APP_STATE = {
   calendarYear: new Date().getFullYear(),
   calendarMonth: new Date().getMonth(),
   selectedBatchIds: new Set(),
-  currentMonthExistingIds: [] // 記錄當月可勾選的班別 ID，供「全選本月」使用
+  currentMonthExistingIds: []
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -1052,7 +1052,6 @@ function setPatrolResult(idx, res) {
 // === 監造回報智慧排版（統一半形括號 (1)(2)(3) 並自動將短細項合併同行） ===
 // ============================================================================
 function getVisualTextWidth(str) {
-  // 計算文字視覺長度：中文字與全形標點計 2 單位，半形英數括號計 1 單位（A4 全寬約可容納 86 單位）
   let units = 0;
   for (let i = 0; i < str.length; i++) {
     units += str.charCodeAt(i) > 255 ? 2 : 1;
@@ -1096,16 +1095,14 @@ function smartFormatCivilReport(raw) {
   };
 
   lines.forEach(line => {
-    // 1. 判斷是否為大項標題（一、二、三、四...）
     if (/^[一二三四五六七八九十]+、/.test(line)) {
       flushSubItems();
       resultLines.push(line);
       return;
     }
 
-    // 2. 將任何全形括號、前後空白的項次（例如 （ 3 ）、（2）、( 4 )）統一標準化為半形 (3) 加上單一空格
+    // 統一將全形括號、前後空白的項次（如 （ 3 ）、（2）、( 4 )）標準化為半形 (3) 加上單一空格
     let normalized = line.replace(/^[（\(]\s*(\d+)\s*[）\)]\s*/, "($1) ");
-    // 統一冒號前後多餘空白
     normalized = normalized.replace(/\s*[：:]\s*/g, "：");
 
     if (/^\(\d+\)\s/.test(normalized)) {
@@ -1313,6 +1310,7 @@ async function callGeminiMultimodalJson(apiKey, promptText, base64Data, mimeType
           }],
           generationConfig: {
             temperature: 0.1,
+            maxOutputTokens: 8192,
             response_mime_type: "application/json"
           }
         })
@@ -1383,7 +1381,6 @@ async function startAiDutyOcrScan() {
     usedModel = resObj.model;
   } catch (err) {
     lastError = err.message;
-    // 若受公司內網防火牆限制，嘗試改走 GAS 代理通道
     if (CONFIG.GAS_WEB_APP_URL) {
       btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 切換雲端代理通道辨識中...`;
       try {
@@ -1718,6 +1715,7 @@ async function saveDutyLog() {
   try {
     data.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
     data.updatedBy = APP_STATE.userProfile.name;
+    data.dutyStaffName = APP_STATE.userProfile.name;
 
     await db.collection("duty_logs").doc(docId).set(data);
 
@@ -2037,7 +2035,7 @@ function buildDocxDocument(logData) {
 
   const handoverParas = parseRichHtmlToDocxParagraphs(logData.handoverHtml, SZ_BODY);
 
-  // 3. 當班巡檢紀錄（僅顯示當班的巡檢時段，不再並列日夜班時段；巡檢區域四項最前面皆有勾選框並自動塗黑 ■）
+  // 3. 當班巡檢紀錄（僅顯示當班的巡檢時段；巡檢區域四項最前面皆有勾選框並自動塗黑 ■）
   const defaultSlots = logData.shift === "日班"
     ? ["0830~1230", "1230~1630", "1630~2030"]
     : ["2030~0030", "0030~0430", "0430~0830"];
@@ -2507,10 +2505,20 @@ async function renderHistoryCalendar() {
 
   showLoader("讀取歷史日誌與值班人員班表...");
   const existingIds = new Set();
-  const rosterMap = {}; // { "2026-11-28_D": "蔡俊辰", ... }
+  const rosterMap = {};
 
   try {
-    // 1. 讀取已存檔日誌
+    // 1. 先讀取獨立上傳的班表資料（作為預設排班姓名）
+    const rosterSnap = await db.collection("duty_rosters")
+      .where("date", ">=", startStr)
+      .where("date", "<=", endStr)
+      .get();
+    rosterSnap.forEach(doc => {
+      const r = doc.data();
+      if (r.staffName) rosterMap[doc.id] = r.staffName;
+    });
+
+    // 2. 再讀取已存檔日誌（若有實際填報人員，則以實際填報人姓名覆蓋顯示）
     const snap = await db.collection("duty_logs")
       .where("date", ">=", startStr)
       .where("date", "<=", endStr)
@@ -2523,16 +2531,6 @@ async function renderHistoryCalendar() {
       } else if (d.updatedBy) {
         rosterMap[doc.id] = d.updatedBy;
       }
-    });
-
-    // 2. 讀取獨立上傳的班表資料（duty_rosters 集合）
-    const rosterSnap = await db.collection("duty_rosters")
-      .where("date", ">=", startStr)
-      .where("date", "<=", endStr)
-      .get();
-    rosterSnap.forEach(doc => {
-      const r = doc.data();
-      if (r.staffName) rosterMap[doc.id] = r.staffName;
     });
   } catch (e) {
     console.error("讀取月曆資料失敗:", e);
@@ -2605,7 +2603,6 @@ function toggleBatchId(docId, checked) {
   document.getElementById("batch-count").innerText = APP_STATE.selectedBatchIds.size;
 }
 
-// 全選本月（保留前幾個月已勾選的項目，支援跨月累計）
 function selectAllCurrentMonthLogs() {
   if (!APP_STATE.currentMonthExistingIds || APP_STATE.currentMonthExistingIds.length === 0) {
     alert("本月尚無已存檔的值班日誌可供勾選！");
@@ -2615,7 +2612,6 @@ function selectAllCurrentMonthLogs() {
   renderHistoryCalendar();
 }
 
-// 清除所有已勾選項目
 function clearAllBatchSelections() {
   APP_STATE.selectedBatchIds.clear();
   renderHistoryCalendar();
@@ -2628,7 +2624,6 @@ async function openHistoryShift(dateStr, shiftType) {
   await viewCurrentReadonly();
 }
 
-// 批次匯出已勾選的日誌並壓縮成單一 ZIP 檔下載
 async function batchExportSelected() {
   if (APP_STATE.selectedBatchIds.size === 0) {
     alert("請先在月曆中勾選至少一筆已存檔的班別！");
@@ -2674,7 +2669,7 @@ async function batchExportSelected() {
   }
 }
 
-// 上傳班表檔案（支援 PDF、JPG、PNG、HEIC 等）並透過 Gemini AI 解析填入月曆
+// 上傳班表檔案（針對「早班/晚班/換班」月曆班表優化，僅保留純中文姓名、去除數字代號、不比對帳號）
 async function handleRosterFileUpload(event) {
   const file = event.target.files?.[0];
   event.target.value = "";
@@ -2705,19 +2700,20 @@ async function handleRosterFileUpload(event) {
     const currentMonth = APP_STATE.calendarMonth + 1;
 
     const promptText =
-      `你是一個專業的繁體中文排班表解析器。這是一份桃園國際機場公司工程處的值班班表（目前檢視月份為西元 ${currentYear} 年 ${currentMonth} 月）。\n` +
-      `請辨識表中每一天的「日班」與「夜班」值班人員姓名，輸出純 JSON 格式，不要包含任何 markdown 標記。\n` +
+      `你是一個專業的繁體中文排班表解析器。這是一份「工程處值班表」（目前檢視月份為西元 ${currentYear} 年 ${currentMonth} 月）。\n` +
+      `請辨識月曆格子中每一天的「早班」與「晚班」值班人員姓名，輸出純 JSON 格式，不要包含任何 markdown 標記。\n` +
       `資料結構規定如下：\n` +
       `{\n` +
       `  "entries": [\n` +
-      `    { "date": "${currentYear}-${String(currentMonth).padStart(2, "0")}-01", "shift": "日班", "staffName": "王小明" },\n` +
-      `    { "date": "${currentYear}-${String(currentMonth).padStart(2, "0")}-01", "shift": "夜班", "staffName": "陳大華" }\n` +
+      `    { "date": "${currentYear}-${String(currentMonth).padStart(2, "0")}-01", "shift": "日班", "staffName": "侯俊成" },\n` +
+      `    { "date": "${currentYear}-${String(currentMonth).padStart(2, "0")}-01", "shift": "夜班", "staffName": "簡大淵" }\n` +
       `  ]\n` +
       `}\n` +
-      `解析規則：\n` +
-      `1. date 必須轉換為西元年 YYYY-MM-DD 格式（若班表使用民國年如 115 年，請自動加 1911 轉為 2026 年；若僅標示日號，請套用 ${currentYear}-${String(currentMonth).padStart(2, "0")}）。\n` +
-      `2. shift 僅能為 "日班" 或 "夜班"。\n` +
-      `3. staffName 僅保留人員姓名（若有職稱請去除，若同一班有多人請用頓號分隔）。`;
+      `解析規則（請務必嚴格遵守）：\n` +
+      `1. 班別對應：班表上的「早班」請輸出為 "日班"；班表上的「晚班」請輸出為 "夜班"。若該日期的「早班(換班)」或「晚班(換班)」格子內有填寫姓名，請優先使用換班後的人員姓名。\n` +
+      `2. 去除數字代號：班表上姓名後方通常帶有數字員工代號（例如「蔡俊辰91」、「呂慧嫻90」、「簡大淵6」），請務必將所有數字去除，staffName 欄位只能包含純中文姓名（例如「蔡俊辰」、「呂慧嫻」、「簡大淵」）。\n` +
+      `3. 日期轉換：date 必須轉換為西元年 YYYY-MM-DD 格式（例如 115年11月1日 轉為 2026-11-01；跨月的 10月29日 轉為 2026-10-29）。\n` +
+      `4. 忽略統計表：請完全忽略文件最下方的「姓名 / 值班時數」統計表格，只解析上方月曆的每日排班。`;
 
     const resObj = await callGeminiMultimodalJson(
       apiKey,
@@ -2738,45 +2734,69 @@ async function handleRosterFileUpload(event) {
 
     document.getElementById("loader-text").innerText = `已辨識 ${entries.length} 筆排班，正在寫入月曆資料庫...`;
 
-    // 批次寫入 Firestore duty_rosters 集合（並同步更新已存在的 duty_logs）
     const batch = db.batch();
     let validCount = 0;
+    const monthCounter = {};
 
     entries.forEach(item => {
       const dStr = String(item.date || "").trim();
-      const sStr = String(item.shift || "").trim();
-      const nameStr = String(item.staffName || "").trim();
+      let sStr = String(item.shift || "").trim();
+      if (sStr === "早班") sStr = "日班";
+      if (sStr === "晚班") sStr = "夜班";
+
+      // 程式端再次強制過濾掉所有數字代號與空白，只保留純姓名
+      const cleanName = String(item.staffName || "")
+        .replace(/[0-9０-９]/g, "")
+        .replace(/\s+/g, "")
+        .trim();
+
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return;
       if (sStr !== "日班" && sStr !== "夜班") return;
-      if (!nameStr) return;
+      if (!cleanName) return;
+
+      const ym = dStr.slice(0, 7);
+      monthCounter[ym] = (monthCounter[ym] || 0) + 1;
 
       const docId = getShiftDocId(dStr, sStr);
       const rosterRef = db.collection("duty_rosters").doc(docId);
       batch.set(rosterRef, {
         date: dStr,
         shift: sStr,
-        staffName: nameStr,
+        staffName: cleanName,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
       validCount++;
     });
 
+    if (validCount === 0) {
+      hideLoader();
+      alert("解析後的資料格式不符，請確認班表內容是否清晰！");
+      return;
+    }
+
     await batch.commit();
 
-    // 若辨識出的第一筆資料屬於其他月份，自動切換月曆至該月份方便檢視
-    const firstValid = entries.find(e => /^\d{4}-\d{2}-\d{2}$/.test(e.date));
-    if (firstValid) {
-      const [y, m] = firstValid.date.split("-").map(Number);
+    // 自動切換到排班筆數最多的月份（避免因跨月如 10/29、10/30 而跳錯月份）
+    let dominantYm = "";
+    let maxCnt = 0;
+    Object.entries(monthCounter).forEach(([ym, cnt]) => {
+      if (cnt > maxCnt) {
+        maxCnt = cnt;
+        dominantYm = ym;
+      }
+    });
+    if (dominantYm) {
+      const [y, m] = dominantYm.split("-").map(Number);
       APP_STATE.calendarYear = y;
       APP_STATE.calendarMonth = m - 1;
     }
 
     hideLoader();
-    alert(`班表解析完成！已成功匯入 ${validCount} 筆值班人員資料至歷史月曆。`);
+    alert(`班表解析完成！已成功匯入 ${validCount} 筆值班人員姓名至歷史月曆。`);
     await renderHistoryCalendar();
   } catch (err) {
     hideLoader();
-    alert("班表解析失敗：" + err.message);
+    alert("班表解析失敗：" + err.message + "\n\n（若顯示權限不足，請確認 Firebase Firestore 規則已開放 duty_rosters 集合讀寫）");
   }
 }
 
