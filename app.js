@@ -158,7 +158,6 @@ window.addEventListener("DOMContentLoaded", () => {
     document.getElementById("btn-clear-saved-email").classList.remove("hidden");
   }
 
-  // 監聽 Firebase 登入狀態，重新整理網頁時若 12 小時內已通過 2FA 則自動恢復工作區
   auth.onAuthStateChanged(async (user) => {
     if (!user || APP_STATE.currentUser) return;
 
@@ -573,45 +572,45 @@ function switchMainTab(tabName) {
 }
 
 // ============================================================================
-// === [模組 6] 值班日誌資料載入、前班自動繼承與即時頁數估算 ===
+// === [模組 6] 值班日誌資料載入、前班自動繼承與精準 Word 頁數估算 ===
 // ============================================================================
 function updateWordPageEstimate() {
   const badge = document.getElementById("word-page-estimate");
   if (!badge || !APP_STATE.currentLogData) return;
 
   const d = APP_STATE.currentLogData;
-  const MAX_UNITS_PER_LINE = 96;
+  // A4 粗外框內部 10pt 微軟正黑體實際行寬約 98 單位（約 49 個全形中文字）
+  const WORD_LINE_UNITS = 98;
 
   const countWrappedLines = (textStr) => {
     if (!textStr || !textStr.trim()) return 1;
     return textStr.split(/\r?\n/).reduce((sum, line) => {
       const units = getVisualTextWidth(line);
-      return sum + Math.max(1, Math.ceil(units / MAX_UNITS_PER_LINE));
+      return sum + Math.max(1, Math.ceil(units / WORD_LINE_UNITS));
     }, 0);
   };
 
-  // 估算第 1 面總行數（A4 可容納約 46 行）
-  const chkLines = (d.checklist || []).length * 1.35;
-  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.4 + 2.5;
+  // 精準估算第 1 面總高度（A4 扣掉標題與頁尾後，粗外框內實際安全容量約 43 行）
+  const chkLines = (d.checklist || []).length * 1.45;
+  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.45 + 2.8;
   const handoverDiv = document.createElement("div");
   handoverDiv.innerHTML = d.handoverHtml || "";
   const handoverLines = countWrappedLines(handoverDiv.innerText || handoverDiv.textContent || "");
-  const patrolLines = 13.5;
+  const patrolLines = 14.5;
   const p1Total = chkLines + keyLines + handoverLines + patrolLines;
-  const p1Pages = p1Total > 48 ? 2 : 1;
+  const p1Pages = p1Total > 43 ? 2 : 1;
 
-  // 估算第 2 面總行數（A4 可容納約 46 行）
+  // 精準估算第 2 面總高度（扣掉雙列簽章欄約 7 行後，上方兩區安全容量約 35 行）
   const civilLines = countWrappedLines(d.supervisorReport?.civil || "無") + 1.5;
-  const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.5;
+  const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.8;
   const closedLines = (d.events?.closed?.length ? d.events.closed : [{ text: "無" }])
-    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.5;
+    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.6;
   const openLines = (d.events?.open?.length ? d.events.open : [{ text: "無" }])
-    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.5;
-  const signLines = 6.5;
-  const p2Total = civilLines + powerLines + closedLines + openLines + signLines;
-  const p2Pages = p2Total > 47 ? 2 : 1;
+    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.6;
+  const p2TextTotal = civilLines + powerLines + closedLines + openLines;
+  const p2Pages = p2TextTotal > 35 ? 2 : 1;
 
-  // 照片獨立放在第 3、4 頁（每頁最多 4 張）
+  // 現場照片獨立排在第 3、4 頁（每頁最多 4 張）
   const photoCount = (d.eventPhotos || []).length;
   const photoPages = photoCount > 0 ? Math.ceil(photoCount / 4) : 0;
 
@@ -623,9 +622,10 @@ function updateWordPageEstimate() {
     badge.innerText = `預估匯出 Word：${totalPages} 面（符合雙面一張 A4）`;
   } else {
     badge.className = "font-bold text-rose-600";
+    const overflowLines = Math.max(0, Math.ceil(p2TextTotal - 35));
     const detailNote = photoPages > 0
       ? `本文 ${textPages} 面 ＋ 照片 ${photoPages} 面`
-      : `超過單張 A4 雙面上限，建議精簡文字`;
+      : `第 2 面約超出 ${overflowLines} 行，建議點擊一鍵排版或精簡文字`;
     badge.innerText = `預估匯出 Word：${totalPages} 面（${detailNote}）`;
   }
 }
@@ -1159,7 +1159,7 @@ function setPatrolResult(idx, res) {
 }
 
 // ============================================================================
-// === 監造回報智慧排版（統一半形括號 (1)(2)(3)，把無編號延續行併入前一細項，依 A4 全寬合併短細項） ===
+// === 監造回報智慧排版（支援二次重排拆解、併入無編號延續行、依 Word 粗外框寬度最大化合併） ===
 // ============================================================================
 function getVisualTextWidth(str) {
   let units = 0;
@@ -1171,12 +1171,12 @@ function getVisualTextWidth(str) {
 
 function smartFormatCivilReport(raw) {
   if (!raw) return "";
-  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const rawLines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const resultLines = [];
   let currentSubItems = [];
 
-  // A4 頁面（左右邊界各 480 dxa + 外框內距 110 dxa）在 10pt 微軟正黑體下每行實際可用寬度約 96 單位（48 個全形中文字）
-  const MAX_LINE_UNITS = 96;
+  // Word 粗外框線內部 10pt 微軟正黑體實際最大行寬為 102 單位（約 51 個全形中文字）
+  const MAX_LINE_UNITS = 102;
 
   const flushSubItems = () => {
     if (currentSubItems.length === 0) return;
@@ -1205,30 +1205,34 @@ function smartFormatCivilReport(raw) {
     currentSubItems = [];
   };
 
-  lines.forEach(line => {
-    // 1. 判斷是否為大項標題（一、二、三、四...）
+  rawLines.forEach(line => {
+    // 1. 大項標題（一、二、三、四...）獨立成行
     if (/^[一二三四五六七八九十]+、/.test(line)) {
       flushSubItems();
-      resultLines.push(line);
+      resultLines.push(line.replace(/\s*[：:]\s*$/, "："));
       return;
     }
 
-    // 2. 將任何全形括號、前後空白的項次（例如 （ 3 ）、（2）、( 4 )）統一標準化為半形 (3) 加上單一空格
-    let normalized = line.replace(/^[（\(]\s*(\d+)\s*[）\)]\s*/, "($1) ");
-    normalized = normalized.replace(/\s*[：:]\s*/g, "：");
+    // 2. 先將行內所有全形括號與空白標準化，並切開同一行內的多個 (1)、(2) 細項（解決二次點擊重排問題）
+    let normalizedLine = line
+      .replace(/[（\(]\s*(\d+)\s*[）\)]\s*/g, "||($1) ")
+      .replace(/\s*[：:]\s*/g, "：");
 
-    if (/^\(\d+\)\s/.test(normalized)) {
-      // 有括號編號的獨立細項
-      currentSubItems.push(normalized);
-    } else if (currentSubItems.length > 0) {
-      // 沒有括號編號的延續細項（例如「臨時修護：無。」緊接在「(2)道面維護：無。」之後），直接併入前一細項
-      const lastIdx = currentSubItems.length - 1;
-      const prevText = currentSubItems[lastIdx].replace(/[。．\s]+$/, "");
-      currentSubItems[lastIdx] = `${prevText}；${normalized}`;
-    } else {
-      flushSubItems();
-      resultLines.push(normalized);
-    }
+    const parts = normalizedLine.split("||").map(p => p.trim()).filter(Boolean);
+
+    parts.forEach(part => {
+      if (/^\(\d+\)\s/.test(part)) {
+        currentSubItems.push(part);
+      } else if (currentSubItems.length > 0) {
+        // 無編號延續行（如「臨時修護：無。」）自動併入前一細項（如「(2) 道面維護：無；臨時修護：無。」）
+        const lastIdx = currentSubItems.length - 1;
+        const prevText = currentSubItems[lastIdx].replace(/[。．;；\s]+$/, "");
+        currentSubItems[lastIdx] = `${prevText}；${part}`;
+      } else {
+        flushSubItems();
+        resultLines.push(part);
+      }
+    });
   });
 
   flushSubItems();
@@ -2291,7 +2295,6 @@ function buildDocxDocument(logData) {
               ...checklistParas,
               new Paragraph({ spacing: { before: 15, after: 0 }, children: [] }),
               new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows }),
-              // 緩衝微段落，確保內嵌鑰匙表格最下方備註底框線完整顯示不被吃掉
               new Paragraph({
                 spacing: { before: 0, after: 0, line: 60 },
                 children: [new TextRun({ text: "", size: 2 })]
