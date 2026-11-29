@@ -51,6 +51,9 @@
         <button id="btn-nav-history" onclick="switchMainTab('history')" class="nav-tab-btn px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium transition">
           <i class="fa-solid fa-calendar-days mr-1"></i>歷史月曆
         </button>
+        <button id="btn-nav-profile" onclick="switchMainTab('profile')" class="nav-tab-btn px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium transition">
+          <i class="fa-solid fa-user-pen mr-1"></i>個人資料
+        </button>
         <button id="btn-nav-admin" onclick="switchMainTab('admin')" class="nav-tab-btn hidden px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 font-medium transition">
           <i class="fa-solid fa-user-shield mr-1"></i>管理後台
         </button>
@@ -102,35 +105,44 @@
         </button>
       </form>
 
-      <!-- 註冊表單 -->
+      <!-- 註冊表單（優化：科別/單位下拉選單 + 保留手動輸入 + 自動連動身分別與信箱規則） -->
       <form id="form-register" onsubmit="handleRegister(event)" class="p-6 space-y-4 hidden">
         <div>
-          <label class="block text-sm font-semibold mb-1">申請身分別 <span class="text-rose-500">*</span></label>
+          <label class="block text-sm font-semibold mb-1">1. 科別 / 監造單位 <span class="text-rose-500">*</span></label>
+          <select id="reg-dept-select" onchange="handleRegDeptSelectChange()" class="w-full px-3 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-sky-500 outline-none font-medium">
+            <option value="工程處燈光科">工程處燈光科</option>
+            <option value="工程處土木科">工程處土木科</option>
+            <option value="土木3號監造">土木3號監造</option>
+            <option value="動力10號監造">動力10號監造</option>
+            <option value="CUSTOM">其他（手動輸入）</option>
+          </select>
+          <div id="reg-dept-custom-wrap" class="hidden mt-2">
+            <input type="text" id="reg-dept-custom" placeholder="請手動輸入科別或監造單位名稱" class="w-full px-3 py-2 border border-amber-300 rounded-lg bg-amber-50/30 focus:ring-2 focus:ring-sky-500 outline-none text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-sm font-semibold mb-1">2. 申請身分別 <span class="text-rose-500">*</span></label>
           <select id="reg-role" onchange="handleRoleChange()" class="w-full px-3 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-sky-500 outline-none">
             <option value="staff">工程處人員（限 @taoyuan-airport.com）</option>
-            <option value="supervisor">監造單位（土木3號 / 動力10號，可使用外部信箱）</option>
+            <option value="supervisor">監造單位（可使用外部信箱）</option>
           </select>
         </div>
         <div>
           <div class="flex items-center justify-between mb-1">
-            <label class="block text-sm font-semibold">電子信箱（登入帳號） <span class="text-rose-500">*</span></label>
+            <label class="block text-sm font-semibold">3. 電子信箱（登入帳號） <span class="text-rose-500">*</span></label>
             <button type="button" id="btn-reg-append-domain" onclick="appendCompanyDomain('reg-email')" class="text-xs px-2 py-0.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded font-medium">
               + @taoyuan-airport.com
             </button>
           </div>
           <input type="email" id="reg-email" required placeholder="name@taoyuan-airport.com" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
-          <p id="reg-email-hint" class="text-xs text-slate-500 mt-1">工程處同仁請務必使用公司信箱註冊。</p>
+          <p id="reg-email-hint" class="text-xs text-slate-500 mt-1">工程處同仁請務必使用 @taoyuan-airport.com 公司信箱註冊。</p>
         </div>
         <div>
-          <label class="block text-sm font-semibold mb-1">科別 / 監造單位名稱 <span class="text-rose-500">*</span></label>
-          <input type="text" id="reg-dept" required placeholder="例：工程處燈光科 或 動力10號監造" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
-        </div>
-        <div>
-          <label class="block text-sm font-semibold mb-1">真實姓名 <span class="text-rose-500">*</span></label>
+          <label class="block text-sm font-semibold mb-1">4. 真實姓名 <span class="text-rose-500">*</span></label>
           <input type="text" id="reg-name" required placeholder="請輸入姓名" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
         </div>
         <div>
-          <label class="block text-sm font-semibold mb-1">設定密碼 <span class="text-rose-500">*</span></label>
+          <label class="block text-sm font-semibold mb-1">5. 設定密碼 <span class="text-rose-500">*</span></label>
           <input type="password" id="reg-password" required placeholder="至少8碼，須含大小寫英文及數字" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
         </div>
         <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow transition">
@@ -197,7 +209,6 @@
         </div>
       </div>
 
-      <!-- A4 雙面列印分頁結構提示 -->
       <!-- A4 雙面列印分頁結構提示 -->
       <div class="mt-3 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs gap-2">
         <span class="text-slate-600">
@@ -374,7 +385,7 @@
                 </button>
               </div>
               <div class="overflow-x-auto">
-                <textarea id="report-civil" rows="7" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input p-2.5 border-2 border-slate-400 rounded bg-white font-sans"></textarea>
+                <textarea id="report-civil" rows="6" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input p-2.5 border-2 border-slate-400 rounded bg-white font-sans"></textarea>
               </div>
             </div>
             <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
@@ -385,7 +396,7 @@
                 </button>
               </div>
               <div class="overflow-x-auto">
-                <textarea id="report-power" rows="7" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input p-2.5 border-2 border-slate-400 rounded bg-white font-sans"></textarea>
+                <textarea id="report-power" rows="6" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input p-2.5 border-2 border-slate-400 rounded bg-white font-sans"></textarea>
               </div>
             </div>
           </div>
@@ -591,20 +602,24 @@
         最後編修狀態：尚無資料
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="grid grid-cols-1 gap-6">
         <div>
           <div class="flex justify-between items-center mb-1.5">
-            <label class="font-bold text-sm text-slate-800">土木 3 號工作報告內容</label>
+            <label class="font-bold text-sm text-slate-800">土木 3 號工作報告內容（同 Word 粗外框實際寬度）</label>
             <button type="button" onclick="autoFormatSupervisorField('civil')" class="text-xs text-indigo-600 hover:underline font-bold">一鍵整理排版</button>
           </div>
-          <textarea id="sup-civil-text" rows="10" placeholder="請輸入土木維護監造各維護標工作報告內容..." class="w-full p-3 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+          <div class="overflow-x-auto">
+            <textarea id="sup-civil-text" rows="9" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="請輸入土木維護監造各維護標工作報告內容..." class="p-3 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+          </div>
         </div>
         <div>
           <div class="flex justify-between items-center mb-1.5">
-            <label class="font-bold text-sm text-slate-800">動力 10 號工作報告內容</label>
+            <label class="font-bold text-sm text-slate-800">動力 10 號工作報告內容（同 Word 粗外框實際寬度）</label>
             <button type="button" onclick="autoFormatSupervisorField('power')" class="text-xs text-indigo-600 hover:underline font-bold">一鍵整理排版</button>
           </div>
-          <textarea id="sup-power-text" rows="10" placeholder="請輸入燈光/電力監造巡檢與查證工作內容..." class="w-full p-3 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+          <div class="overflow-x-auto">
+            <textarea id="sup-power-text" rows="9" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="請輸入燈光/電力監造巡檢與查證工作內容..." class="p-3 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none"></textarea>
+          </div>
         </div>
       </div>
 
@@ -623,7 +638,6 @@
           <p class="text-xs text-slate-500 mt-1">支援上傳 PDF 或圖片班表自動帶入每日值班人員；勾選跨月多筆班別可一鍵打包為 ZIP 下載。</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <!-- 上傳班表 AI 辨識按鈕 -->
           <label class="cursor-pointer px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
             <i class="fa-solid fa-file-arrow-up mr-1"></i>上傳班表自動填入 (PDF/圖檔)
             <input type="file" accept=".pdf,image/*,.heic,.heif" onchange="handleRosterFileUpload(event)" class="hidden" />
@@ -652,12 +666,49 @@
       <div id="calendar-grid" class="grid grid-cols-7 gap-1.5"></div>
     </section>
 
+    <!-- ==================== [區塊 H] 登入人員自行變更個人資料與密碼 ==================== -->
+    <section id="view-profile" class="hidden max-w-lg mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
+      <div class="border-b pb-3">
+        <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-pen mr-2 text-sky-600"></i>個人帳號資料與密碼管理</h2>
+        <p class="text-xs text-slate-500 mt-1">您可自行修改顯示姓名與登入密碼；「科別 / 單位」為權限歸屬欄位，如需變更請聯繫系統管理員。</p>
+      </div>
+
+      <form onsubmit="handleUpdateOwnProfile(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">登入電子信箱（不可變更）</label>
+          <input type="text" id="prof-email" disabled class="w-full px-3 py-2 text-sm border rounded-lg bg-slate-100 text-slate-500 font-mono" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-500 mb-1">所屬科別 / 監造單位（僅管理員可變更）</label>
+          <input type="text" id="prof-dept" disabled class="w-full px-3 py-2 text-sm border rounded-lg bg-slate-100 text-slate-600 font-bold" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">真實姓名 <span class="text-rose-500">*</span></label>
+          <input type="text" id="prof-name" required class="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+        </div>
+        <div class="pt-3 border-t border-slate-200 space-y-3">
+          <p class="text-xs font-bold text-slate-700"><i class="fa-solid fa-lock mr-1 text-amber-600"></i>變更登入密碼（若不修改密碼請留空）</p>
+          <div>
+            <label class="block text-xs text-slate-600 mb-1">新密碼（至少 8 碼，須含大小寫英文及數字）</label>
+            <input type="password" id="prof-new-pwd" placeholder="留空表示維持原密碼" class="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-600 mb-1">再次確認新密碼</label>
+            <input type="password" id="prof-confirm-pwd" placeholder="請再次輸入新密碼" class="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
+          </div>
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg shadow transition">
+          <i class="fa-solid fa-floppy-disk mr-1"></i>儲存個人資料變更
+        </button>
+      </form>
+    </section>
+
     <!-- ==================== [區塊 G] 管理員後台 ==================== -->
     <section id="view-admin" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-6">
       <div class="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-shield mr-2 text-amber-600"></i>系統管理員後台</h2>
-          <p class="text-xs text-slate-500 mt-1">管理帳號審核狀態、免審核開關、共用 AI 金鑰、管理員權限與常用通報單位清單。</p>
+          <p class="text-xs text-slate-500 mt-1">管理帳號審核狀態、編輯人員科別/單位、免審核開關、共用 AI 金鑰與常用通報單位清單。</p>
         </div>
 
         <div class="flex items-center gap-3 bg-amber-50 border border-amber-200 px-4 py-2.5 rounded-lg">
@@ -711,15 +762,15 @@
         <div id="admin-units-list" class="flex flex-wrap gap-2 pt-1"></div>
       </div>
 
-      <!-- 使用者清冊表格 -->
+      <!-- 使用者清冊表格（支援管理員直接修改科別/單位） -->
       <div>
-        <h3 class="font-bold text-sm text-slate-800 mb-2"><i class="fa-solid fa-users mr-1.5 text-slate-600"></i>註冊人員審核與權限清冊</h3>
+        <h3 class="font-bold text-sm text-slate-800 mb-2"><i class="fa-solid fa-users mr-1.5 text-slate-600"></i>註冊人員審核、科別單位與權限清冊</h3>
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse text-sm">
             <thead>
               <tr class="bg-slate-100 border-b border-slate-300 text-slate-700">
                 <th class="p-3">姓名</th>
-                <th class="p-3">科別 / 單位</th>
+                <th class="p-3">科別 / 單位（可編輯）</th>
                 <th class="p-3">電子信箱</th>
                 <th class="p-3">角色</th>
                 <th class="p-3">審核狀態</th>
