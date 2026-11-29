@@ -281,7 +281,6 @@ async function handleRegister(e) {
   }
 
   let role = document.getElementById("reg-role").value;
-  // 若單位名稱包含「工程處」，強制認定為工程處人員，必須使用公司信箱
   if (dept.includes("工程處")) {
     role = "staff";
   }
@@ -677,7 +676,6 @@ function updateWordPageEstimate() {
   if (!badge || !APP_STATE.currentLogData) return;
 
   const d = APP_STATE.currentLogData;
-  // A4 粗外框內部 10pt 微軟正黑體實際行寬約 102 單位（51 個全形中文字）
   const WORD_LINE_UNITS = 102;
 
   const countWrappedLines = (textStr) => {
@@ -698,7 +696,7 @@ function updateWordPageEstimate() {
   const p1Total = chkLines + keyLines + handoverLines + patrolLines;
   const p1Pages = p1Total > 45 ? 2 : 1;
 
-  // 第 2 面行數估算（依實際 Word 驗證校準：扣掉雙列簽章欄後，上方兩區安全容量為 42 行）
+  // 第 2 面行數估算（扣掉雙列簽章欄後，上方兩區安全容量 48 行）
   const civilLines = countWrappedLines(d.supervisorReport?.civil || "無") + 1.2;
   const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.4;
   const closedLines = (d.events?.closed?.length ? d.events.closed : [{ text: "無" }])
@@ -708,8 +706,21 @@ function updateWordPageEstimate() {
   const p2TextTotal = civilLines + powerLines + closedLines + openLines;
   const p2Pages = p2TextTotal > 48 ? 2 : 1;
 
-  const photoCount = (d.eventPhotos || []).length;
-  const photoPages = photoCount > 0 ? Math.ceil(photoCount / 4) : 0;
+  // 依每列 2 張大圖（寬 265pt）的實際總高度計算照片頁數（每頁可用高度約 740pt）
+  const photos = d.eventPhotos || [];
+  let photoPages = 0;
+  if (photos.length > 0) {
+    const targetPhotoW = 265;
+    let totalPhotoHeightPt = 30;
+    for (let i = 0; i < photos.length; i += 2) {
+      const p1 = photos[i];
+      const p2 = photos[i + 1];
+      const h1 = p1 ? Math.round((p1.height / p1.width) * targetPhotoW) + (p1.caption ? 20 : 6) : 0;
+      const h2 = p2 ? Math.round((p2.height / p2.width) * targetPhotoW) + (p2.caption ? 20 : 6) : 0;
+      totalPhotoHeightPt += Math.max(h1, h2);
+    }
+    photoPages = Math.max(1, Math.ceil(totalPhotoHeightPt / 740));
+  }
 
   const textPages = p1Pages + p2Pages;
   const totalPages = textPages + photoPages;
@@ -1272,7 +1283,6 @@ function smartFormatCivilReport(raw) {
   const resultLines = [];
   let currentSubItems = [];
 
-  // Word 粗外框線內部 10pt 微軟正黑體實際最大行寬為 102 單位（約 51 個全形中文字）
   const MAX_LINE_UNITS = 102;
 
   const flushSubItems = () => {
@@ -2196,7 +2206,7 @@ function buildDocxDocument(logData) {
     return new Paragraph({ spacing: { before: 6, after: 6, line: 205 }, children });
   });
 
-  // 2. 鑰匙點交表格（說明與備註合併於鑰匙表最下方同一框內）
+  // 2. 鑰匙點交表格（說明與備註合併於鑰匙表最下方同一框內，並明確指定四邊框線）
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -2548,7 +2558,7 @@ function buildDocxDocument(logData) {
     ]
   });
 
-  // ================= [第 3、4 面：現場處理照片紀錄] =================
+  // ================= [第 3、4 面：現場處理照片紀錄（放大照片至 265pt 並緊縮雙圖中間縫隙）] =================
   const docChildren = [
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -2570,7 +2580,7 @@ function buildDocxDocument(logData) {
   const photos = logData.eventPhotos || [];
   if (photos.length > 0) {
     const photoGridRows = [];
-    const targetPhotoW = 248;
+    const targetPhotoW = 265;
 
     for (let i = 0; i < photos.length; i += 2) {
       const pairCells = [];
@@ -2582,7 +2592,7 @@ function buildDocxDocument(logData) {
           const cellChildren = [
             new Paragraph({
               alignment: AlignmentType.CENTER,
-              spacing: { before: 40, after: 20 },
+              spacing: { before: 20, after: 10 },
               children: [
                 new ImageRun({
                   data: imgBytes,
@@ -2594,20 +2604,20 @@ function buildDocxDocument(logData) {
           if (item.caption) {
             cellChildren.push(makePara(item.caption, {
               alignment: AlignmentType.CENTER,
-              spacing: { before: 10, after: 30 },
+              spacing: { before: 5, after: 20 },
               run: { size: 19, bold: true }
             }));
           }
           pairCells.push(new TableCell({
             width: { size: 50, type: WidthType.PERCENTAGE },
-            margins: { top: 20, bottom: 20, left: 25, right: 25 },
+            margins: { top: 15, bottom: 15, left: 12, right: 12 },
             borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: noneBorder },
             children: cellChildren
           }));
         } else {
           pairCells.push(new TableCell({
             width: { size: 50, type: WidthType.PERCENTAGE },
-            margins: { top: 20, bottom: 20, left: 25, right: 25 },
+            margins: { top: 15, bottom: 15, left: 12, right: 12 },
             borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: noneBorder },
             children: [makePara("", { spacing: { before: 0, after: 0 } })]
           }));
@@ -2623,12 +2633,20 @@ function buildDocxDocument(logData) {
         new TableRow({
           children: [
             new TableCell({
-              margins: { top: 75, bottom: 75, left: 70, right: 70 },
+              margins: { top: 60, bottom: 60, left: 30, right: 30 },
               borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
               children: [
-                makePara("現場處理照片紀錄：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 10, after: 40 } }),
+                makePara("現場處理照片紀錄：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 8, after: 25 } }),
                 new Table({
                   width: { size: 100, type: WidthType.PERCENTAGE },
+                  borders: {
+                    top: noneBorder,
+                    bottom: noneBorder,
+                    left: noneBorder,
+                    right: noneBorder,
+                    insideHorizontal: noneBorder,
+                    insideVertical: noneBorder
+                  },
                   rows: photoGridRows
                 })
               ]
