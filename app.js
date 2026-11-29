@@ -151,7 +151,6 @@ function fileToBase64Raw(file) {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
-  // 1. 填入記憶的登入帳號
   const savedEmail = localStorage.getItem(STORAGE_KEY_SAVED_EMAIL);
   if (savedEmail) {
     document.getElementById("login-email").value = savedEmail;
@@ -159,9 +158,8 @@ window.addEventListener("DOMContentLoaded", () => {
     document.getElementById("btn-clear-saved-email").classList.remove("hidden");
   }
 
-  // 2. 監聽 Firebase 登入狀態（解決重新整理網頁跳回登入頁的問題）
+  // 監聽 Firebase 登入狀態，重新整理網頁時若 12 小時內已通過 2FA 則自動恢復工作區
   auth.onAuthStateChanged(async (user) => {
-    // 若正在執行手動註冊或手動登入流程中，交由該表單函式處理，避免重複觸發
     if (!user || APP_STATE.currentUser) return;
 
     const email = (user.email || "").toLowerCase();
@@ -178,7 +176,6 @@ window.addEventListener("DOMContentLoaded", () => {
       } catch (_) {}
     }
 
-    // 只有在 12 小時內已通過 2FA 驗證的分頁，重新整理才自動恢復工作區
     if (!isTrusted) return;
 
     showLoader("正在恢復登入狀態...");
@@ -576,8 +573,63 @@ function switchMainTab(tabName) {
 }
 
 // ============================================================================
-// === [模組 6] 值班日誌資料載入、前班自動繼承與模式切換 ===
+// === [模組 6] 值班日誌資料載入、前班自動繼承與即時頁數估算 ===
 // ============================================================================
+function updateWordPageEstimate() {
+  const badge = document.getElementById("word-page-estimate");
+  if (!badge || !APP_STATE.currentLogData) return;
+
+  const d = APP_STATE.currentLogData;
+  const MAX_UNITS_PER_LINE = 96;
+
+  const countWrappedLines = (textStr) => {
+    if (!textStr || !textStr.trim()) return 1;
+    return textStr.split(/\r?\n/).reduce((sum, line) => {
+      const units = getVisualTextWidth(line);
+      return sum + Math.max(1, Math.ceil(units / MAX_UNITS_PER_LINE));
+    }, 0);
+  };
+
+  // 估算第 1 面總行數（A4 可容納約 46 行）
+  const chkLines = (d.checklist || []).length * 1.35;
+  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.4 + 2.5;
+  const handoverDiv = document.createElement("div");
+  handoverDiv.innerHTML = d.handoverHtml || "";
+  const handoverLines = countWrappedLines(handoverDiv.innerText || handoverDiv.textContent || "");
+  const patrolLines = 13.5;
+  const p1Total = chkLines + keyLines + handoverLines + patrolLines;
+  const p1Pages = p1Total > 48 ? 2 : 1;
+
+  // 估算第 2 面總行數（A4 可容納約 46 行）
+  const civilLines = countWrappedLines(d.supervisorReport?.civil || "無") + 1.5;
+  const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.5;
+  const closedLines = (d.events?.closed?.length ? d.events.closed : [{ text: "無" }])
+    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.5;
+  const openLines = (d.events?.open?.length ? d.events.open : [{ text: "無" }])
+    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.5;
+  const signLines = 6.5;
+  const p2Total = civilLines + powerLines + closedLines + openLines + signLines;
+  const p2Pages = p2Total > 47 ? 2 : 1;
+
+  // 照片獨立放在第 3、4 頁（每頁最多 4 張）
+  const photoCount = (d.eventPhotos || []).length;
+  const photoPages = photoCount > 0 ? Math.ceil(photoCount / 4) : 0;
+
+  const textPages = p1Pages + p2Pages;
+  const totalPages = textPages + photoPages;
+
+  if (totalPages <= 2) {
+    badge.className = "font-bold text-blue-600";
+    badge.innerText = `預估匯出 Word：${totalPages} 面（符合雙面一張 A4）`;
+  } else {
+    badge.className = "font-bold text-rose-600";
+    const detailNote = photoPages > 0
+      ? `本文 ${textPages} 面 ＋ 照片 ${photoPages} 面`
+      : `超過單張 A4 雙面上限，建議精簡文字`;
+    badge.innerText = `預估匯出 Word：${totalPages} 面（${detailNote}）`;
+  }
+}
+
 async function viewCurrentReadonly() {
   const dateVal = document.getElementById("select-shift-date").value || getTodayStr();
   const shiftVal = document.getElementById("select-shift-type").value || "日班";
@@ -781,7 +833,10 @@ function renderLogEditorUI(enableEdit) {
   const keyRemarkInput = document.getElementById("key-remark");
   keyRemarkInput.value = data.keyRemark || "";
   keyRemarkInput.disabled = !enableEdit;
-  keyRemarkInput.oninput = (e) => { data.keyRemark = e.target.value; };
+  keyRemarkInput.oninput = (e) => {
+    data.keyRemark = e.target.value;
+    updateWordPageEstimate();
+  };
   APP_STATE.lastFocusedCircleInput = keyRemarkInput;
 
   const handoverEl = document.getElementById("handover-editor");
@@ -856,11 +911,13 @@ function renderLogEditorUI(enableEdit) {
     data.supervisorReport.civil = e.target.value;
     data.supervisorReport.lastEditedBy = `值班人員：${APP_STATE.userProfile.name}`;
     data.supervisorReport.lastEditedAt = new Date().toLocaleString("zh-TW");
+    updateWordPageEstimate();
   };
   powerArea.oninput = (e) => {
     data.supervisorReport.power = e.target.value;
     data.supervisorReport.lastEditedBy = `值班人員：${APP_STATE.userProfile.name}`;
     data.supervisorReport.lastEditedAt = new Date().toLocaleString("zh-TW");
+    updateWordPageEstimate();
   };
 
   const syncMeta = document.getElementById("supervisor-sync-meta");
@@ -870,6 +927,7 @@ function renderLogEditorUI(enableEdit) {
 
   renderIncidentEvents(enableEdit);
   renderEventPhotos(enableEdit);
+  updateWordPageEstimate();
 }
 
 function renderChecklistItems(enableEdit) {
@@ -907,7 +965,7 @@ function renderChecklistItems(enableEdit) {
         ${item.hasNote ? `
           <input type="text" value="${escapeHtml(item.note || "")}" ${!enableEdit ? "disabled" : ""}
             placeholder="${escapeHtml(item.placeholder || "補充說明（選填）")}"
-            oninput="APP_STATE.currentLogData.checklist[${idx}].note = this.value"
+            oninput="APP_STATE.currentLogData.checklist[${idx}].note = this.value; updateWordPageEstimate();"
             class="sm:w-72 px-2.5 py-1 text-xs border rounded bg-slate-50" />
         ` : ""}
       `;
@@ -919,6 +977,7 @@ function renderChecklistItems(enableEdit) {
 function syncChecklistItemHtml(idx, el) {
   APP_STATE.currentLogData.checklist[idx].labelHtml = el.innerHTML;
   APP_STATE.currentLogData.checklist[idx].label = el.textContent || el.innerText || "";
+  updateWordPageEstimate();
 }
 
 function toggleChecklistEditMode() {
@@ -947,12 +1006,14 @@ function addChecklistItem() {
   });
   input.value = "";
   renderChecklistItems(true);
+  updateWordPageEstimate();
 }
 
 function removeChecklistItem(idx) {
   if (!confirm("確定要刪除此項接班例行檢核嗎？")) return;
   APP_STATE.currentLogData.checklist.splice(idx, 1);
   renderChecklistItems(true);
+  updateWordPageEstimate();
 }
 
 function renderKeysGrid(enableEdit) {
@@ -1040,12 +1101,14 @@ function addKeyItem() {
   });
   input.value = "";
   renderKeysGrid(true);
+  updateWordPageEstimate();
 }
 
 function removeKeyItem(idx) {
   if (!confirm(`確定要刪除「${APP_STATE.currentLogData.keys[idx].name}」嗎？`)) return;
   APP_STATE.currentLogData.keys.splice(idx, 1);
   renderKeysGrid(true);
+  updateWordPageEstimate();
 }
 
 function toggleHandoverEdit() {
@@ -1078,6 +1141,7 @@ function insertPrefixSymbol(symbol) {
 function syncHandoverContent() {
   const el = document.getElementById("handover-editor");
   APP_STATE.currentLogData.handoverHtml = el.innerHTML;
+  updateWordPageEstimate();
 }
 
 function togglePatrolSubtitleEdit() {
@@ -1095,7 +1159,7 @@ function setPatrolResult(idx, res) {
 }
 
 // ============================================================================
-// === 監造回報智慧排版（統一半形括號 (1)(2)(3) 並自動將短細項合併同行） ===
+// === 監造回報智慧排版（統一半形括號 (1)(2)(3)，把無編號延續行併入前一細項，依 A4 全寬合併短細項） ===
 // ============================================================================
 function getVisualTextWidth(str) {
   let units = 0;
@@ -1111,7 +1175,8 @@ function smartFormatCivilReport(raw) {
   const resultLines = [];
   let currentSubItems = [];
 
-  const MAX_LINE_UNITS = 82; // A4 全寬安全容納上限（約 41 個中文字），超過即自動換下一行
+  // A4 頁面（左右邊界各 480 dxa + 外框內距 110 dxa）在 10pt 微軟正黑體下每行實際可用寬度約 96 單位（48 個全形中文字）
+  const MAX_LINE_UNITS = 96;
 
   const flushSubItems = () => {
     if (currentSubItems.length === 0) return;
@@ -1141,18 +1206,25 @@ function smartFormatCivilReport(raw) {
   };
 
   lines.forEach(line => {
+    // 1. 判斷是否為大項標題（一、二、三、四...）
     if (/^[一二三四五六七八九十]+、/.test(line)) {
       flushSubItems();
       resultLines.push(line);
       return;
     }
 
-    // 統一將全形括號、前後空白的項次（如 （ 3 ）、（2）、( 4 )）標準化為半形 (3) 加上單一空格
+    // 2. 將任何全形括號、前後空白的項次（例如 （ 3 ）、（2）、( 4 )）統一標準化為半形 (3) 加上單一空格
     let normalized = line.replace(/^[（\(]\s*(\d+)\s*[）\)]\s*/, "($1) ");
     normalized = normalized.replace(/\s*[：:]\s*/g, "：");
 
     if (/^\(\d+\)\s/.test(normalized)) {
+      // 有括號編號的獨立細項
       currentSubItems.push(normalized);
+    } else if (currentSubItems.length > 0) {
+      // 沒有括號編號的延續細項（例如「臨時修護：無。」緊接在「(2)道面維護：無。」之後），直接併入前一細項
+      const lastIdx = currentSubItems.length - 1;
+      const prevText = currentSubItems[lastIdx].replace(/[。．\s]+$/, "");
+      currentSubItems[lastIdx] = `${prevText}；${normalized}`;
     } else {
       flushSubItems();
       resultLines.push(normalized);
@@ -1185,6 +1257,7 @@ function autoFormatReport(type) {
   }
   APP_STATE.currentLogData.supervisorReport.lastEditedBy = `值班人員：${APP_STATE.userProfile.name}`;
   APP_STATE.currentLogData.supervisorReport.lastEditedAt = new Date().toLocaleString("zh-TW");
+  updateWordPageEstimate();
 }
 
 // ============================================================================
@@ -1333,7 +1406,6 @@ async function getAvailableGeminiModels(apiKey) {
   return ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
 }
 
-// 通用 Gemini 多模態呼叫器（支援圖片與 PDF，自動輪詢可用模型）
 async function callGeminiMultimodalJson(apiKey, promptText, base64Data, mimeType, onProgress) {
   const candidateModels = await getAvailableGeminiModels(apiKey);
   let lastError = "";
@@ -1569,6 +1641,7 @@ function confirmImportAiEvents() {
 
   closeAiVerifyPanel();
   renderIncidentEvents(true);
+  updateWordPageEstimate();
 }
 
 // --- 臨時通報事件新增與狀態流轉 ---
@@ -1602,6 +1675,7 @@ function addIncidentEvent() {
     document.getElementById("evt-prefix-prev").checked = false;
   }
   renderIncidentEvents(true);
+  updateWordPageEstimate();
 }
 
 function toggleEventPrevPrefix(category, idx) {
@@ -1613,6 +1687,7 @@ function toggleEventPrevPrefix(category, idx) {
     item.text = `(續前班)${item.text}`;
   }
   renderIncidentEvents(true);
+  updateWordPageEstimate();
 }
 
 function renderIncidentEvents(enableEdit) {
@@ -1631,7 +1706,7 @@ function renderIncidentEvents(enableEdit) {
     row.innerHTML = `
       <span class="text-xs font-bold text-emerald-700 mt-1.5">${idx + 1}.</span>
       <textarea rows="2" ${!enableEdit ? "disabled" : ""}
-        oninput="APP_STATE.currentLogData.events.closed[${idx}].text = this.value"
+        oninput="APP_STATE.currentLogData.events.closed[${idx}].text = this.value; updateWordPageEstimate();"
         class="flex-1 text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
       ${enableEdit ? `
         <button type="button" onclick="deleteEvent('closed', ${idx})" class="text-rose-500 hover:text-rose-700 p-1.5" title="刪除">
@@ -1651,7 +1726,7 @@ function renderIncidentEvents(enableEdit) {
       <div class="flex items-start gap-2 flex-1">
         <span class="text-xs font-bold text-rose-700 mt-1.5">${idx + 1}.</span>
         <textarea rows="2" ${!enableEdit ? "disabled" : ""}
-          oninput="APP_STATE.currentLogData.events.open[${idx}].text = this.value"
+          oninput="APP_STATE.currentLogData.events.open[${idx}].text = this.value; updateWordPageEstimate();"
           class="flex-1 text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
       </div>
       ${enableEdit ? `
@@ -1677,12 +1752,14 @@ function moveEventToClosed(idx) {
   item.text = item.text.replace(/^\(續前班\)\s*/, "");
   APP_STATE.currentLogData.events.closed.push(item);
   renderIncidentEvents(true);
+  updateWordPageEstimate();
 }
 
 function deleteEvent(category, idx) {
   if (!confirm("確定刪除此筆通報紀錄？")) return;
   APP_STATE.currentLogData.events[category].splice(idx, 1);
   renderIncidentEvents(true);
+  updateWordPageEstimate();
 }
 
 // --- 臨時通報事件現場照片上傳與預覽 ---
@@ -1706,6 +1783,7 @@ async function handleEventPhotosUpload(event) {
       });
     }
     renderEventPhotos(true);
+    updateWordPageEstimate();
     hideLoader();
   } catch (err) {
     hideLoader();
@@ -1747,6 +1825,7 @@ function renderEventPhotos(enableEdit) {
 function removeEventPhoto(idx) {
   APP_STATE.currentLogData.eventPhotos.splice(idx, 1);
   renderEventPhotos(true);
+  updateWordPageEstimate();
 }
 
 // ============================================================================
@@ -1863,11 +1942,6 @@ async function saveSupervisorReport() {
 
 // ============================================================================
 // === [模組 9] 公文原版樣式 Word (.docx) 匯出 ===
-//   - 接班例行檢核：統一使用全粗體並放大為 11pt，緊縮行距
-//   - 當班巡檢紀錄：僅顯示當班巡檢時段，巡檢區域四項最前面皆有勾選框並自動塗黑
-//   - 鑰匙與備註同框，取消與下方 1~4 項分隔線
-//   - 第 2 頁簽名欄為雙列四格構造（值班人員 / 接班人員）
-//   - 第 3、4 頁（若有照片）：獨立粗外框「現場處理照片紀錄：」，每列 2 張大圖並排
 // ============================================================================
 function parseInlineHtmlToRuns(html, baseFontSize = 20, prefixRuns = [], forceBold = false) {
   const { TextRun } = window.docx;
@@ -2081,7 +2155,7 @@ function buildDocxDocument(logData) {
 
   const handoverParas = parseRichHtmlToDocxParagraphs(logData.handoverHtml, SZ_BODY);
 
-  // 3. 當班巡檢紀錄（僅顯示當班的巡檢時段；巡檢區域四項最前面皆有勾選框並自動塗黑 ■）
+  // 3. 當班巡檢紀錄
   const defaultSlots = logData.shift === "日班"
     ? ["0830~1230", "1230~1630", "1630~2030"]
     : ["2030~0030", "0030~0430", "0430~0830"];
@@ -2216,7 +2290,12 @@ function buildDocxDocument(logData) {
               makePara("接班例行檢核：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 8, after: 14 } }),
               ...checklistParas,
               new Paragraph({ spacing: { before: 15, after: 0 }, children: [] }),
-              new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows })
+              new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows }),
+              // 緩衝微段落，確保內嵌鑰匙表格最下方備註底框線完整顯示不被吃掉
+              new Paragraph({
+                spacing: { before: 0, after: 0, line: 60 },
+                children: [new TextRun({ text: "", size: 2 })]
+              })
             ]
           })
         ]
@@ -2224,7 +2303,7 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
-            margins: { top: 25, bottom: 65, left: 110, right: 110 },
+            margins: { top: 20, bottom: 65, left: 110, right: 110 },
             borders: { top: noneBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
             children: handoverParas
           })
@@ -2282,7 +2361,6 @@ function buildDocxDocument(logData) {
     ...openParas
   ];
 
-  // 簽名欄（雙列四格構造）
   const page2OuterTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
@@ -2361,7 +2439,7 @@ function buildDocxDocument(logData) {
     ]
   });
 
-  // ================= [第 3、4 面：現場處理照片紀錄（獨立粗外框、每列 2 張大圖、極窄縫隙）] =================
+  // ================= [第 3、4 面：現場處理照片紀錄] =================
   const docChildren = [
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -2554,7 +2632,6 @@ async function renderHistoryCalendar() {
   const rosterMap = {};
 
   try {
-    // 1. 先讀取獨立上傳的班表資料（作為預設排班姓名）
     const rosterSnap = await db.collection("duty_rosters")
       .where("date", ">=", startStr)
       .where("date", "<=", endStr)
@@ -2564,7 +2641,6 @@ async function renderHistoryCalendar() {
       if (r.staffName) rosterMap[doc.id] = r.staffName;
     });
 
-    // 2. 再讀取已存檔日誌（若有實際填報人員，則以實際填報人姓名覆蓋顯示）
     const snap = await db.collection("duty_logs")
       .where("date", ">=", startStr)
       .where("date", "<=", endStr)
@@ -2715,7 +2791,6 @@ async function batchExportSelected() {
   }
 }
 
-// 上傳班表檔案（針對「早班/晚班/換班」月曆班表優化，僅保留純中文姓名、去除數字代號、不比對帳號）
 async function handleRosterFileUpload(event) {
   const file = event.target.files?.[0];
   event.target.value = "";
@@ -2790,7 +2865,6 @@ async function handleRosterFileUpload(event) {
       if (sStr === "早班") sStr = "日班";
       if (sStr === "晚班") sStr = "夜班";
 
-      // 程式端再次強制過濾掉所有數字代號與空白，只保留純姓名
       const cleanName = String(item.staffName || "")
         .replace(/[0-9０-９]/g, "")
         .replace(/\s+/g, "")
@@ -2822,7 +2896,6 @@ async function handleRosterFileUpload(event) {
 
     await batch.commit();
 
-    // 自動切換到排班筆數最多的月份（避免因跨月如 10/29、10/30 而跳錯月份）
     let dominantYm = "";
     let maxCnt = 0;
     Object.entries(monthCounter).forEach(([ym, cnt]) => {
