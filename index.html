@@ -367,22 +367,26 @@
           </div>
           <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 grid grid-cols-1 gap-4">
             <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
-              <div class="flex items-center justify-between mb-2">
-                <span class="font-bold text-sm text-slate-800">土木 3 號回報內容（全寬預覽，對齊 A4 實際行寬）</span>
-                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded" title="統一半形括號並自動將短細項合併同行">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span class="font-bold text-sm text-slate-800">土木 3 號回報內容 <span class="text-xs font-normal text-indigo-700">（編輯框寬度已鎖定為 Word 粗外框實際寬度，所視即所得）</span></span>
+                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded" title="重新拆解所有細項、統一半形括號並依 Word 粗外框寬度最大化合併">
                   <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
                 </button>
               </div>
-              <textarea id="report-civil" rows="6" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input w-full p-2.5 text-sm border rounded-lg bg-white font-sans"></textarea>
+              <div class="overflow-x-auto">
+                <textarea id="report-civil" rows="7" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input p-2.5 border-2 border-slate-400 rounded bg-white font-sans"></textarea>
+              </div>
             </div>
             <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
-              <div class="flex items-center justify-between mb-2">
-                <span class="font-bold text-sm text-slate-800">動力 10 號回報內容</span>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span class="font-bold text-sm text-slate-800">動力 10 號回報內容 <span class="text-xs font-normal text-slate-500">（同 Word 粗外框實際寬度）</span></span>
                 <button type="button" onclick="autoFormatReport('power')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded">
                   <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
                 </button>
               </div>
-              <textarea id="report-power" rows="6" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input w-full p-2.5 text-sm border rounded-lg bg-white font-sans"></textarea>
+              <div class="overflow-x-auto">
+                <textarea id="report-power" rows="7" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input p-2.5 border-2 border-slate-400 rounded bg-white font-sans"></textarea>
+              </div>
             </div>
           </div>
         </div>
