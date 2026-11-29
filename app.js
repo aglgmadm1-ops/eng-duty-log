@@ -237,6 +237,21 @@ function toggleAuthMode(mode) {
     : "flex-1 py-3 font-bold text-slate-500 hover:text-slate-700";
 }
 
+function handleRegDeptSelectChange() {
+  const deptSel = document.getElementById("reg-dept-select").value;
+  const customWrap = document.getElementById("reg-dept-custom-wrap");
+  const roleSel = document.getElementById("reg-role");
+
+  customWrap.classList.toggle("hidden", deptSel !== "CUSTOM");
+
+  if (deptSel.startsWith("工程處")) {
+    roleSel.value = "staff";
+  } else if (deptSel.includes("監造")) {
+    roleSel.value = "supervisor";
+  }
+  handleRoleChange();
+}
+
 function handleRoleChange() {
   const role = document.getElementById("reg-role").value;
   const emailInput = document.getElementById("reg-email");
@@ -255,9 +270,23 @@ function handleRoleChange() {
 
 async function handleRegister(e) {
   e.preventDefault();
-  const role = document.getElementById("reg-role").value;
+  const deptSel = document.getElementById("reg-dept-select").value;
+  const dept = deptSel === "CUSTOM"
+    ? document.getElementById("reg-dept-custom").value.trim()
+    : deptSel;
+
+  if (!dept) {
+    alert("請填寫科別或監造單位名稱！");
+    return;
+  }
+
+  let role = document.getElementById("reg-role").value;
+  // 若單位名稱包含「工程處」，強制認定為工程處人員，必須使用公司信箱
+  if (dept.includes("工程處")) {
+    role = "staff";
+  }
+
   const email = document.getElementById("reg-email").value.trim().toLowerCase();
-  const dept = document.getElementById("reg-dept").value.trim();
   const name = document.getElementById("reg-name").value.trim();
   const password = document.getElementById("reg-password").value;
 
@@ -439,16 +468,22 @@ async function handleLogout() {
 }
 
 // ============================================================================
-// === [模組 5] 登入後工作區初始化與權限路由 ===
+// === [模組 5] 登入後工作區初始化、個人資料管理與權限路由 ===
 // ============================================================================
+function updateNavUserBadge() {
+  const p = APP_STATE.userProfile;
+  if (!p) return;
+  const roleLabel = p.role === "admin" ? "管理員" : (p.role === "supervisor" ? "監造單位" : "值班人員");
+  document.getElementById("nav-user-badge").innerText = `${p.dept}｜${p.name} (${roleLabel})`;
+}
+
 async function initAuthenticatedWorkspace() {
   const p = APP_STATE.userProfile;
   const navPanel = document.getElementById("nav-user-panel");
   navPanel.classList.remove("hidden");
   navPanel.classList.add("flex");
 
-  const roleLabel = p.role === "admin" ? "管理員" : (p.role === "supervisor" ? "監造單位" : "值班人員");
-  document.getElementById("nav-user-badge").innerText = `${p.dept}｜${p.name} (${roleLabel})`;
+  updateNavUserBadge();
 
   await loadGlobalSettings();
   renderCircleNumberToolbar();
@@ -469,6 +504,65 @@ async function initAuthenticatedWorkspace() {
     }
     switchMainTab("log");
     await viewCurrentReadonly();
+  }
+}
+
+function loadOwnProfileForm() {
+  const p = APP_STATE.userProfile;
+  if (!p) return;
+  document.getElementById("prof-email").value = p.email || "";
+  document.getElementById("prof-dept").value = p.dept || "";
+  document.getElementById("prof-name").value = p.name || "";
+  document.getElementById("prof-new-pwd").value = "";
+  document.getElementById("prof-confirm-pwd").value = "";
+}
+
+async function handleUpdateOwnProfile(e) {
+  e.preventDefault();
+  const newName = document.getElementById("prof-name").value.trim();
+  const newPwd = document.getElementById("prof-new-pwd").value;
+  const confirmPwd = document.getElementById("prof-confirm-pwd").value;
+
+  if (!newName) {
+    alert("真實姓名不可為空！");
+    return;
+  }
+
+  if (newPwd || confirmPwd) {
+    if (newPwd !== confirmPwd) {
+      alert("兩次輸入的新密碼不一致，請重新確認！");
+      return;
+    }
+    const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
+    if (!pwdRegex.test(newPwd)) {
+      alert("新密碼強度不足！請設定至少 8 碼，且包含「大寫英文、小寫英文及數字」。");
+      return;
+    }
+  }
+
+  showLoader("正在更新個人資料...");
+  try {
+    await db.collection("users").doc(APP_STATE.currentUser.uid).update({
+      name: newName
+    });
+    APP_STATE.userProfile.name = newName;
+    updateNavUserBadge();
+
+    if (newPwd) {
+      await APP_STATE.currentUser.updatePassword(newPwd);
+    }
+
+    document.getElementById("prof-new-pwd").value = "";
+    document.getElementById("prof-confirm-pwd").value = "";
+    hideLoader();
+    alert(newPwd ? "姓名與登入密碼已成功更新！" : "個人姓名已成功更新！");
+  } catch (err) {
+    hideLoader();
+    if (err.code === "auth/requires-recent-login") {
+      alert("變更密碼屬於高安全性操作，系統需要您重新登入一次後再修改密碼（姓名已更新）。");
+    } else {
+      alert("更新失敗：" + err.message);
+    }
   }
 }
 
@@ -545,7 +639,7 @@ function insertCircleSymbolToTarget(sym) {
 }
 
 function switchMainTab(tabName) {
-  const sections = ["shift-selector-bar", "view-log-editor", "view-supervisor", "view-history", "view-admin"];
+  const sections = ["shift-selector-bar", "view-log-editor", "view-supervisor", "view-history", "view-profile", "view-admin"];
   sections.forEach(id => document.getElementById(id).classList.add("hidden"));
 
   document.querySelectorAll(".nav-tab-btn").forEach(btn => {
@@ -565,6 +659,10 @@ function switchMainTab(tabName) {
     document.getElementById("view-history").classList.remove("hidden");
     document.getElementById("btn-nav-history").classList.replace("bg-slate-700", "bg-sky-600");
     renderHistoryCalendar();
+  } else if (tabName === "profile") {
+    document.getElementById("view-profile").classList.remove("hidden");
+    document.getElementById("btn-nav-profile").classList.replace("bg-slate-700", "bg-sky-600");
+    loadOwnProfileForm();
   } else if (tabName === "admin") {
     document.getElementById("view-admin").classList.remove("hidden");
     loadAdminDashboard();
@@ -579,8 +677,8 @@ function updateWordPageEstimate() {
   if (!badge || !APP_STATE.currentLogData) return;
 
   const d = APP_STATE.currentLogData;
-  // A4 粗外框內部 10pt 微軟正黑體實際行寬約 98 單位（約 49 個全形中文字）
-  const WORD_LINE_UNITS = 98;
+  // A4 粗外框內部 10pt 微軟正黑體實際行寬約 102 單位（51 個全形中文字）
+  const WORD_LINE_UNITS = 102;
 
   const countWrappedLines = (textStr) => {
     if (!textStr || !textStr.trim()) return 1;
@@ -590,27 +688,26 @@ function updateWordPageEstimate() {
     }, 0);
   };
 
-  // 精準估算第 1 面總高度（A4 扣掉標題與頁尾後，粗外框內實際安全容量約 43 行）
-  const chkLines = (d.checklist || []).length * 1.45;
-  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.45 + 2.8;
+  // 第 1 面行數估算（A4 安全容量 45 行）
+  const chkLines = (d.checklist || []).length * 1.35;
+  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.35 + 2.5;
   const handoverDiv = document.createElement("div");
   handoverDiv.innerHTML = d.handoverHtml || "";
   const handoverLines = countWrappedLines(handoverDiv.innerText || handoverDiv.textContent || "");
-  const patrolLines = 14.5;
+  const patrolLines = 13.5;
   const p1Total = chkLines + keyLines + handoverLines + patrolLines;
-  const p1Pages = p1Total > 43 ? 2 : 1;
+  const p1Pages = p1Total > 45 ? 2 : 1;
 
-  // 精準估算第 2 面總高度（扣掉雙列簽章欄約 7 行後，上方兩區安全容量約 35 行）
-  const civilLines = countWrappedLines(d.supervisorReport?.civil || "無") + 1.5;
-  const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.8;
+  // 第 2 面行數估算（依實際 Word 驗證校準：扣掉雙列簽章欄後，上方兩區安全容量為 42 行）
+  const civilLines = countWrappedLines(d.supervisorReport?.civil || "無") + 1.2;
+  const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.4;
   const closedLines = (d.events?.closed?.length ? d.events.closed : [{ text: "無" }])
-    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.6;
+    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.3;
   const openLines = (d.events?.open?.length ? d.events.open : [{ text: "無" }])
-    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.6;
+    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.3;
   const p2TextTotal = civilLines + powerLines + closedLines + openLines;
-  const p2Pages = p2TextTotal > 35 ? 2 : 1;
+  const p2Pages = p2TextTotal > 42 ? 2 : 1;
 
-  // 現場照片獨立排在第 3、4 頁（每頁最多 4 張）
   const photoCount = (d.eventPhotos || []).length;
   const photoPages = photoCount > 0 ? Math.ceil(photoCount / 4) : 0;
 
@@ -622,7 +719,7 @@ function updateWordPageEstimate() {
     badge.innerText = `預估匯出 Word：${totalPages} 面（符合雙面一張 A4）`;
   } else {
     badge.className = "font-bold text-rose-600";
-    const overflowLines = Math.max(0, Math.ceil(p2TextTotal - 35));
+    const overflowLines = Math.max(0, Math.ceil(p2TextTotal - 42));
     const detailNote = photoPages > 0
       ? `本文 ${textPages} 面 ＋ 照片 ${photoPages} 面`
       : `第 2 面約超出 ${overflowLines} 行，建議點擊一鍵排版或精簡文字`;
@@ -1206,14 +1303,12 @@ function smartFormatCivilReport(raw) {
   };
 
   rawLines.forEach(line => {
-    // 1. 大項標題（一、二、三、四...）獨立成行
     if (/^[一二三四五六七八九十]+、/.test(line)) {
       flushSubItems();
       resultLines.push(line.replace(/\s*[：:]\s*$/, "："));
       return;
     }
 
-    // 2. 先將行內所有全形括號與空白標準化，並切開同一行內的多個 (1)、(2) 細項（解決二次點擊重排問題）
     let normalizedLine = line
       .replace(/[（\(]\s*(\d+)\s*[）\)]\s*/g, "||($1) ")
       .replace(/\s*[：:]\s*/g, "：");
@@ -1224,7 +1319,6 @@ function smartFormatCivilReport(raw) {
       if (/^\(\d+\)\s/.test(part)) {
         currentSubItems.push(part);
       } else if (currentSubItems.length > 0) {
-        // 無編號延續行（如「臨時修護：無。」）自動併入前一細項（如「(2) 道面維護：無；臨時修護：無。」）
         const lastIdx = currentSubItems.length - 1;
         const prevText = currentSubItems[lastIdx].replace(/[。．;；\s]+$/, "");
         currentSubItems[lastIdx] = `${prevText}；${part}`;
@@ -1857,6 +1951,7 @@ async function saveDutyLog() {
       lastEditedAt: data.supervisorReport.lastEditedAt || new Date().toLocaleString("zh-TW")
     }, { merge: true });
 
+    updateWordPageEstimate();
     hideLoader();
     alert("值班日誌已成功儲存！");
   } catch (err) {
@@ -2073,7 +2168,7 @@ function buildDocxDocument(logData) {
     })]
   });
 
-  // 1. 接班例行檢核（統一使用全粗體、字級加大至 11pt、緊縮行距）
+  // 1. 接班例行檢核
   const checklistParas = (logData.checklist || []).map(item => {
     const boxRun = new TextRun({
       text: item.checked ? "■" : "□",
@@ -2923,7 +3018,7 @@ async function handleRosterFileUpload(event) {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制 ===
+// === [模組 11] 管理員後台控制（支援管理員編輯所有人員的科別/單位資料） ===
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
@@ -2958,6 +3053,8 @@ async function loadAdminDashboard() {
     const tbody = document.getElementById("admin-users-tbody");
     tbody.innerHTML = "";
 
+    const presetDepts = ["工程處燈光科", "工程處土木科", "土木3號監造", "動力10號監造"];
+
     usersSnap.forEach(doc => {
       const u = doc.data();
       const statusBadge = u.status === "approved"
@@ -2967,11 +3064,26 @@ async function loadAdminDashboard() {
           : `<span class="px-2 py-0.5 rounded-full text-xs bg-rose-100 text-rose-800 font-bold">已拒絕</span>`);
 
       const roleName = u.role === "admin" ? "管理員" : (u.role === "supervisor" ? "監造單位" : "工程處人員");
+      const currentDept = u.dept || "";
+      const isPreset = presetDepts.includes(currentDept);
 
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td class="p-3 font-bold">${escapeHtml(u.name)}</td>
-        <td class="p-3">${escapeHtml(u.dept)}</td>
+        <td class="p-3">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <select onchange="handleAdminDeptPresetChange('${u.uid}', this)" class="px-2 py-1 text-xs border rounded bg-white">
+              ${presetDepts.map(d => `<option value="${d}" ${currentDept === d ? "selected" : ""}>${d}</option>`).join("")}
+              <option value="CUSTOM" ${!isPreset ? "selected" : ""}>自訂輸入</option>
+            </select>
+            <input type="text" id="admin-dept-input-${u.uid}" value="${escapeHtml(currentDept)}"
+              class="w-32 px-2 py-1 text-xs border rounded bg-white" />
+            <button type="button" onclick="adminSaveUserDept('${u.uid}')"
+              class="px-2 py-1 bg-sky-600 hover:bg-sky-700 text-white text-xs rounded font-bold" title="儲存科別/單位變更">
+              儲存
+            </button>
+          </div>
+        </td>
         <td class="p-3 font-mono text-xs">${escapeHtml(u.email)}</td>
         <td class="p-3">${roleName}</td>
         <td class="p-3">${statusBadge}</td>
@@ -2988,6 +3100,39 @@ async function loadAdminDashboard() {
   } catch (err) {
     hideLoader();
     alert("載入管理後台失敗：" + err.message);
+  }
+}
+
+function handleAdminDeptPresetChange(uid, selectEl) {
+  const inputEl = document.getElementById(`admin-dept-input-${uid}`);
+  if (!inputEl) return;
+  if (selectEl.value !== "CUSTOM") {
+    inputEl.value = selectEl.value;
+  } else {
+    inputEl.focus();
+  }
+}
+
+async function adminSaveUserDept(uid) {
+  const inputEl = document.getElementById(`admin-dept-input-${uid}`);
+  if (!inputEl) return;
+  const newDept = inputEl.value.trim();
+  if (!newDept) {
+    alert("科別 / 單位不可為空！");
+    return;
+  }
+  showLoader("正在更新人員科別/單位...");
+  try {
+    await db.collection("users").doc(uid).update({ dept: newDept });
+    if (uid === APP_STATE.currentUser.uid) {
+      APP_STATE.userProfile.dept = newDept;
+      updateNavUserBadge();
+    }
+    hideLoader();
+    alert(`已成功將科別/單位更新為「${newDept}」！`);
+  } catch (err) {
+    hideLoader();
+    alert("更新失敗：" + err.message);
   }
 }
 
