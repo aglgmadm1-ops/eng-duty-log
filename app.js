@@ -151,12 +151,58 @@ function fileToBase64Raw(file) {
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  // 1. 填入記憶的登入帳號
   const savedEmail = localStorage.getItem(STORAGE_KEY_SAVED_EMAIL);
   if (savedEmail) {
     document.getElementById("login-email").value = savedEmail;
     document.getElementById("chk-remember-email").checked = true;
     document.getElementById("btn-clear-saved-email").classList.remove("hidden");
   }
+
+  // 2. 監聽 Firebase 登入狀態（解決重新整理網頁跳回登入頁的問題）
+  auth.onAuthStateChanged(async (user) => {
+    // 若正在執行手動註冊或手動登入流程中，交由該表單函式處理，避免重複觸發
+    if (!user || APP_STATE.currentUser) return;
+
+    const email = (user.email || "").toLowerCase();
+    const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST);
+    let isTrusted = false;
+
+    if (trustRaw) {
+      try {
+        const trust = JSON.parse(trustRaw);
+        const twelveHoursMs = 12 * 60 * 60 * 1000;
+        if (trust.email === email && (Date.now() - trust.verifiedAt) < twelveHoursMs) {
+          isTrusted = true;
+        }
+      } catch (_) {}
+    }
+
+    // 只有在 12 小時內已通過 2FA 驗證的分頁，重新整理才自動恢復工作區
+    if (!isTrusted) return;
+
+    showLoader("正在恢復登入狀態...");
+    try {
+      const userDoc = await db.collection("users").doc(user.uid).get();
+      if (!userDoc.exists || userDoc.data().status !== "approved") {
+        await auth.signOut();
+        hideLoader();
+        return;
+      }
+
+      APP_STATE.currentUser = user;
+      APP_STATE.userProfile = userDoc.data();
+      APP_STATE.is2FAVerified = true;
+
+      document.getElementById("view-auth").classList.add("hidden");
+      document.getElementById("view-2fa").classList.add("hidden");
+      await initAuthenticatedWorkspace();
+      hideLoader();
+    } catch (err) {
+      console.error("自動恢復登入失敗:", err);
+      hideLoader();
+    }
+  });
 });
 
 function appendCompanyDomain(inputId) {
