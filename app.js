@@ -2050,7 +2050,7 @@ async function saveSupervisorReport() {
 }
 
 // ============================================================================
-// === [模組 9] 公文原版樣式 Word (.docx) 匯出 ===
+// === [模組 9] 原版樣式 Word (.docx) 匯出 ===
 // ============================================================================
 function parseInlineHtmlToRuns(html, baseFontSize = 20, prefixRuns = [], forceBold = false) {
   const { TextRun } = window.docx;
@@ -2697,7 +2697,7 @@ async function exportSingleWord(mode) {
   const rocCompact = formatROCDate(d.date).replace(/\./g, "");
   const fileName = `${rocCompact}_工程處值班日誌(${d.shift}).docx`;
 
-  showLoader(mode === "email" ? "正在產生公文格式 Word 並透過公司信箱寄出..." : "正在產生公文格式 Word 檔案...");
+  showLoader(mode === "email" ? "正在產生Word 檔案並透過公司信箱寄出..." : "正在產生 Word 檔案...");
   try {
     const doc = buildDocxDocument(d);
     const blob = await window.docx.Packer.toBlob(doc);
