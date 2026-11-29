@@ -14,14 +14,14 @@ const CONFIG = {
     appId: "1:651208612855:web:dca84060dfc6a9fa76acf2"
   },
 
-  // 2. Google Apps Script (GAS) Web App 部署網址（請填入您實際的 /exec 網址）
+  // 2. Google Apps Script (GAS) Web App 部署網址
   GAS_WEB_APP_URL: "https://script.google.com/macros/s/AKfycbyDUACylCcrm7ekrI9VSO04vxO5Qm1W4zN70ySv5uslhTRF85E_OM5Uas5eZmYZdmA/exec",
 
   // 3. 內部員工信箱網域限制
   COMPANY_EMAIL_DOMAIN: "@taoyuan-airport.com",
 
-  // 4. 歷史資料保留建議天數
-  RETENTION_DAYS: 30,
+  // 4. 歷史資料保留建議天數（半年 = 180 天）
+  RETENTION_DAYS: 180,
 
   // 5. 圓圈數字字元表（① ~ ⑳）
   CIRCLE_NUMBERS: ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳"],
