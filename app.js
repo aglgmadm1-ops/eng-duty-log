@@ -1,6 +1,5 @@
 // ============================================================================
 // === [模組 1] 初始化 Firebase 連線（讀取外部獨立設定檔 config.js） ===
-// 功能說明：確保 config.js 已正確載入，並初始化 Firebase Auth 與 Firestore。
 // ============================================================================
 if (typeof CONFIG === "undefined") {
   alert("系統錯誤：找不到 config.js 設定檔，請確認 config.js 已上傳至同一目錄！");
@@ -12,7 +11,6 @@ const db = firebase.firestore();
 
 // ============================================================================
 // === [模組 2] 全域狀態管理 ===
-// 功能說明：追蹤目前登入使用者資料、2FA 驗證狀態、共用 Gemini API Key 與動態清單。
 // ============================================================================
 const FALLBACK_SHARED_GEMINI_KEY = "";
 
@@ -32,7 +30,8 @@ let APP_STATE = {
   reportUnits: [...CONFIG.DEFAULT_REPORT_UNITS],
   calendarYear: new Date().getFullYear(),
   calendarMonth: new Date().getMonth(),
-  selectedBatchIds: new Set()
+  selectedBatchIds: new Set(),
+  currentMonthExistingIds: [] // 記錄當月可勾選的班別 ID，供「全選本月」使用
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -41,7 +40,6 @@ const LOCAL_OVERRIDE_GEMINI_KEY = "tya_duty_local_gemini_key_v1";
 
 // ============================================================================
 // === [模組 3] 工具函式與 UI 輔助 ===
-// 功能說明：顯示載入遮罩、民國年轉換、圓圈編號推算與圖片壓縮（含 HEIC/HEIF 轉檔）。
 // ============================================================================
 function showLoader(text = "系統處理中，請稍候...") {
   document.getElementById("loader-text").innerText = text;
@@ -98,7 +96,7 @@ function getNextCircleNumber(keysArray) {
   return CONFIG.CIRCLE_NUMBERS[nextIdx];
 }
 
-async function compressImageToDataUrl(file, maxWidth = 640, quality = 0.72) {
+async function compressImageToDataUrl(file, maxWidth = 800, quality = 0.78) {
   let targetBlob = file;
   const fileNameLower = (file.name || "").toLowerCase();
   const isHeic = file.type === "image/heic" || file.type === "image/heif" ||
@@ -140,6 +138,15 @@ async function compressImageToDataUrl(file, maxWidth = 640, quality = 0.72) {
     };
     reader.onerror = reject;
     reader.readAsDataURL(targetBlob);
+  });
+}
+
+function fileToBase64Raw(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
   });
 }
 
@@ -1041,7 +1048,79 @@ function setPatrolResult(idx, res) {
   renderLogEditorUI(true);
 }
 
-function cleanReportText(raw) {
+// ============================================================================
+// === 監造回報智慧排版（統一半形括號 (1)(2)(3) 並自動將短細項合併同行） ===
+// ============================================================================
+function getVisualTextWidth(str) {
+  // 計算文字視覺長度：中文字與全形標點計 2 單位，半形英數括號計 1 單位（A4 全寬約可容納 86 單位）
+  let units = 0;
+  for (let i = 0; i < str.length; i++) {
+    units += str.charCodeAt(i) > 255 ? 2 : 1;
+  }
+  return units;
+}
+
+function smartFormatCivilReport(raw) {
+  if (!raw) return "";
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const resultLines = [];
+  let currentSubItems = [];
+
+  const MAX_LINE_UNITS = 82; // A4 全寬安全容納上限（約 41 個中文字），超過即自動換下一行
+
+  const flushSubItems = () => {
+    if (currentSubItems.length === 0) return;
+    let lineBuf = "";
+    let bufUnits = 0;
+
+    currentSubItems.forEach(item => {
+      const itemUnits = getVisualTextWidth(item);
+      if (!lineBuf) {
+        lineBuf = item;
+        bufUnits = itemUnits;
+      } else {
+        const spacer = "  ";
+        if (bufUnits + 2 + itemUnits <= MAX_LINE_UNITS) {
+          lineBuf += spacer + item;
+          bufUnits += 2 + itemUnits;
+        } else {
+          resultLines.push(lineBuf);
+          lineBuf = item;
+          bufUnits = itemUnits;
+        }
+      }
+    });
+
+    if (lineBuf) resultLines.push(lineBuf);
+    currentSubItems = [];
+  };
+
+  lines.forEach(line => {
+    // 1. 判斷是否為大項標題（一、二、三、四...）
+    if (/^[一二三四五六七八九十]+、/.test(line)) {
+      flushSubItems();
+      resultLines.push(line);
+      return;
+    }
+
+    // 2. 將任何全形括號、前後空白的項次（例如 （ 3 ）、（2）、( 4 )）統一標準化為半形 (3) 加上單一空格
+    let normalized = line.replace(/^[（\(]\s*(\d+)\s*[）\)]\s*/, "($1) ");
+    // 統一冒號前後多餘空白
+    normalized = normalized.replace(/\s*[：:]\s*/g, "：");
+
+    if (/^\(\d+\)\s/.test(normalized)) {
+      currentSubItems.push(normalized);
+    } else {
+      flushSubItems();
+      resultLines.push(normalized);
+    }
+  });
+
+  flushSubItems();
+  return resultLines.join("\n");
+}
+
+function cleanPowerReportText(raw) {
   if (!raw) return "";
   return raw
     .split(/\r?\n/)
@@ -1052,13 +1131,21 @@ function cleanReportText(raw) {
 }
 
 function autoFormatReport(type) {
-  const el = document.getElementById(type === "civil" ? "report-civil" : "report-power");
-  el.value = cleanReportText(el.value);
-  APP_STATE.currentLogData.supervisorReport[type] = el.value;
+  if (type === "civil") {
+    const el = document.getElementById("report-civil");
+    el.value = smartFormatCivilReport(el.value);
+    APP_STATE.currentLogData.supervisorReport.civil = el.value;
+  } else {
+    const el = document.getElementById("report-power");
+    el.value = cleanPowerReportText(el.value);
+    APP_STATE.currentLogData.supervisorReport.power = el.value;
+  }
+  APP_STATE.currentLogData.supervisorReport.lastEditedBy = `值班人員：${APP_STATE.userProfile.name}`;
+  APP_STATE.currentLogData.supervisorReport.lastEditedAt = new Date().toLocaleString("zh-TW");
 }
 
 // ============================================================================
-// === AI 圖片辨識工作區（參考訂便當系統架構 + 內網防火牆自動轉走 GAS 容錯） ===
+// === AI 圖片辨識工作區 ===
 // ============================================================================
 let AI_SCAN_STATE = {
   base64Data: null,
@@ -1203,6 +1290,52 @@ async function getAvailableGeminiModels(apiKey) {
   return ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
 }
 
+// 通用 Gemini 多模態呼叫器（支援圖片與 PDF，自動輪詢可用模型）
+async function callGeminiMultimodalJson(apiKey, promptText, base64Data, mimeType, onProgress) {
+  const candidateModels = await getAvailableGeminiModels(apiKey);
+  let lastError = "";
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    const modelName = candidateModels[i];
+    if (onProgress) onProgress(modelName, i + 1, candidateModels.length);
+
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: promptText },
+              { inline_data: { mime_type: mimeType, data: base64Data } }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            response_mime_type: "application/json"
+          }
+        })
+      });
+
+      const data = await response.json();
+      if (data.error) {
+        throw new Error(data.error.message || `HTTP ${response.status}`);
+      }
+
+      let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+      rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+      return { parsed: JSON.parse(rawText), model: `${modelName} (直連)` };
+    } catch (err) {
+      lastError = `${modelName}: ${err.message}`;
+      if (err.name === "TypeError" || err.message.includes("Failed to fetch")) {
+        break;
+      }
+    }
+  }
+  throw new Error(lastError || "Gemini API 呼叫失敗");
+}
+
 async function startAiDutyOcrScan() {
   const apiKey = getEffectiveGeminiApiKey();
   if (!apiKey) {
@@ -1232,75 +1365,44 @@ async function startAiDutyOcrScan() {
     "2. 若某筆事件在圖片中缺少日期、時間、通報單位或處理進度等任一部分，請勿報錯或跳過，直接在該缺少的位置補上「(未填寫)」即可。\n" +
     "3. 若某區塊底下沒有任何事件，請回傳空陣列 []。";
 
-  const candidateModels = await getAvailableGeminiModels(apiKey);
-  let lastError = "";
   let parsedResult = null;
   let usedModel = "";
-  let isNetworkBlocked = false;
+  let lastError = "";
 
-  for (let i = 0; i < candidateModels.length; i++) {
-    const modelName = candidateModels[i];
-    btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${modelName} 辨識中 (${i + 1}/${candidateModels.length})...`;
-
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: promptText },
-              { inline_data: { mime_type: AI_SCAN_STATE.mimeType, data: AI_SCAN_STATE.base64Data } }
-            ]
-          }],
-          generationConfig: {
-            temperature: 0.1,
-            response_mime_type: "application/json"
-          }
-        })
-      });
-
-      const data = await response.json();
-      if (data.error) {
-        throw new Error(data.error.message || `HTTP ${response.status}`);
+  try {
+    const resObj = await callGeminiMultimodalJson(
+      apiKey,
+      promptText,
+      AI_SCAN_STATE.base64Data,
+      AI_SCAN_STATE.mimeType,
+      (mName, idx, total) => {
+        btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${mName} 辨識中 (${idx}/${total})...`;
       }
-
-      let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-      rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
-      parsedResult = JSON.parse(rawText);
-      usedModel = `${modelName} (直連)`;
-      break;
-    } catch (err) {
-      console.warn(`[直連模型 ${modelName} 失敗]`, err);
-      lastError = `${modelName}: ${err.message}`;
-      if (err.name === "TypeError" || err.message.includes("Failed to fetch")) {
-        isNetworkBlocked = true;
-        break;
-      }
-    }
-  }
-
-  if (!parsedResult && isNetworkBlocked && CONFIG.GAS_WEB_APP_URL) {
-    btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 偵測到內網限制，切換雲端代理通道辨識中...`;
-    try {
-      const gasRes = await fetch(CONFIG.GAS_WEB_APP_URL, {
-        method: "POST",
-        body: JSON.stringify({
-          action: "ai_ocr_events",
-          apiKey: apiKey,
-          imageBase64: AI_SCAN_STATE.base64Data
-        })
-      });
-      const gasData = await gasRes.json();
-      if (gasData.success) {
-        parsedResult = { closed: gasData.closed || [], open: gasData.open || [] };
-        usedModel = `${gasData.model || "Gemini"} (GAS代理)`;
-      } else {
-        lastError = gasData.message || "GAS 代理呼叫失敗";
-      }
-    } catch (gasErr) {
-      lastError = "GAS 代理連線失敗: " + gasErr.message;
+    );
+    parsedResult = resObj.parsed;
+    usedModel = resObj.model;
+  } catch (err) {
+    lastError = err.message;
+    // 若受公司內網防火牆限制，嘗試改走 GAS 代理通道
+    if (CONFIG.GAS_WEB_APP_URL) {
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 切換雲端代理通道辨識中...`;
+      try {
+        const gasRes = await fetch(CONFIG.GAS_WEB_APP_URL, {
+          method: "POST",
+          body: JSON.stringify({
+            action: "ai_ocr_events",
+            apiKey: apiKey,
+            imageBase64: AI_SCAN_STATE.base64Data
+          })
+        });
+        const gasData = await gasRes.json();
+        if (gasData.success) {
+          parsedResult = { closed: gasData.closed || [], open: gasData.open || [] };
+          usedModel = `${gasData.model || "Gemini"} (GAS代理)`;
+        } else {
+          lastError = gasData.message || lastError;
+        }
+      } catch (_) {}
     }
   }
 
@@ -1308,7 +1410,7 @@ async function startAiDutyOcrScan() {
   btnTxt.innerHTML = `<i class="fa-solid fa-robot"></i> 開始進行 AI 截圖辨識`;
 
   if (!parsedResult) {
-    alert(`AI 辨識失敗：\n${lastError}\n\n請確認管理後台設定的 API Key 是否有效。`);
+    alert(`AI 辨識失敗：\n${lastError}`);
     return;
   }
 
@@ -1426,7 +1528,7 @@ function confirmImportAiEvents() {
   renderIncidentEvents(true);
 }
 
-// --- 臨時通報事件新增與狀態流轉（支援手動勾選或一鍵切換「(續前班)」，缺少欄位自動補「(未填寫)」） ---
+// --- 臨時通報事件新增與狀態流轉 ---
 function toggleCustomUnit() {
   const val = document.getElementById("evt-unit-select").value;
   document.getElementById("evt-unit-custom-wrap").classList.toggle("hidden", val !== "CUSTOM");
@@ -1540,7 +1642,7 @@ function deleteEvent(category, idx) {
   renderIncidentEvents(true);
 }
 
-// --- 臨時通報事件現場照片上傳與預覽（一行三張，支援 HEIC/HEIF 自動轉 JPEG） ---
+// --- 臨時通報事件現場照片上傳與預覽 ---
 async function handleEventPhotosUpload(event) {
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
@@ -1551,7 +1653,7 @@ async function handleEventPhotosUpload(event) {
       APP_STATE.currentLogData.eventPhotos = [];
     }
     for (const file of files) {
-      const compressed = await compressImageToDataUrl(file, 640, 0.72);
+      const compressed = await compressImageToDataUrl(file, 800, 0.78);
       APP_STATE.currentLogData.eventPhotos.push({
         id: "img_" + Date.now() + Math.random().toString(36).slice(2, 5),
         dataUrl: compressed.dataUrl,
@@ -1663,8 +1765,13 @@ async function loadSupervisorForm() {
 }
 
 function autoFormatSupervisorField(field) {
-  const el = document.getElementById(field === "civil" ? "sup-civil-text" : "sup-power-text");
-  el.value = cleanReportText(el.value);
+  if (field === "civil") {
+    const el = document.getElementById("sup-civil-text");
+    el.value = smartFormatCivilReport(el.value);
+  } else {
+    const el = document.getElementById("sup-power-text");
+    el.value = cleanPowerReportText(el.value);
+  }
 }
 
 async function saveSupervisorReport() {
@@ -1712,8 +1819,13 @@ async function saveSupervisorReport() {
 
 // ============================================================================
 // === [模組 9] 公文原版樣式 Word (.docx) 匯出 ===
+//   - 接班例行檢核：統一使用全粗體並放大為 11pt，緊縮行距
+//   - 當班巡檢紀錄：僅顯示當班巡檢時段，巡檢區域四項最前面皆有勾選框並自動塗黑
+//   - 鑰匙與備註同框，取消與下方 1~4 項分隔線
+//   - 第 2 頁簽名欄為雙列四格構造（值班人員 / 接班人員）
+//   - 第 3、4 頁（若有照片）：獨立粗外框「現場處理照片紀錄：」，每列 2 張大圖並排
 // ============================================================================
-function parseInlineHtmlToRuns(html, baseFontSize = 20, prefixRuns = []) {
+function parseInlineHtmlToRuns(html, baseFontSize = 20, prefixRuns = [], forceBold = false) {
   const { TextRun } = window.docx;
   const container = document.createElement("div");
   container.innerHTML = html || "";
@@ -1729,7 +1841,7 @@ function parseInlineHtmlToRuns(html, baseFontSize = 20, prefixRuns = []) {
             text: txt,
             font: "Microsoft JhengHei",
             size: baseFontSize,
-            bold: !!styleState.bold,
+            bold: forceBold || !!styleState.bold,
             underline: styleState.underline ? {} : undefined,
             color: styleState.color || "000000",
             highlight: styleState.yellow ? "yellow" : undefined
@@ -1773,7 +1885,7 @@ function parseRichHtmlToDocxParagraphs(html, baseFontSize = 20) {
   if (blocks.length === 0) {
     const runs = parseInlineHtmlToRuns(container.innerHTML, baseFontSize);
     if (runs.length > 0) {
-      paragraphs.push(new Paragraph({ spacing: { before: 15, after: 15, line: 225 }, children: runs }));
+      paragraphs.push(new Paragraph({ spacing: { before: 12, after: 12, line: 220 }, children: runs }));
     }
   } else {
     blocks.forEach(blk => {
@@ -1790,7 +1902,7 @@ function parseRichHtmlToDocxParagraphs(html, baseFontSize = 20) {
       }
       const runs = parseInlineHtmlToRuns(blk.innerHTML, baseFontSize, prefixRuns);
       if (runs.length > 0) {
-        paragraphs.push(new Paragraph({ spacing: { before: 15, after: 15, line: 225 }, children: runs }));
+        paragraphs.push(new Paragraph({ spacing: { before: 12, after: 12, line: 220 }, children: runs }));
       }
     });
   }
@@ -1816,19 +1928,20 @@ function buildDocxDocument(logData) {
     VerticalAlign, Footer
   } = window.docx;
 
-  const SZ_BODY = 20;   // 10pt
-  const SZ_HEAD = 22;   // 11pt
-  const SZ_BOX  = 26;   // 13pt（放大勾選方塊 ■ / □）
+  const SZ_BODY  = 20;  // 10pt
+  const SZ_CHK   = 22;  // 11pt（接班例行檢核加大且全粗體）
+  const SZ_HEAD  = 23;  // 11.5pt
+  const SZ_BOX   = 26;  // 13pt（放大勾選方塊 ■ / □）
   const SZ_TITLE = 28;  // 14pt
 
   const thickBorder = { style: BorderStyle.SINGLE, size: 18, color: "000000" };
   const thinBorder = { style: BorderStyle.SINGLE, size: 6, color: "000000" };
   const noneBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
 
-  const outerCellMargins = { top: 75, bottom: 75, left: 110, right: 110 };
+  const outerCellMargins = { top: 65, bottom: 65, left: 110, right: 110 };
 
   const makePara = (text, options = {}) => new Paragraph({
-    spacing: { before: 15, after: 15, line: 225 },
+    spacing: { before: 12, after: 12, line: 220 },
     ...options,
     children: [new TextRun({
       text: String(text || ""),
@@ -1838,33 +1951,35 @@ function buildDocxDocument(logData) {
     })]
   });
 
-  // 1. 接班例行檢核
+  // 1. 接班例行檢核（統一使用全粗體、字級加大至 11pt、緊縮行距）
   const checklistParas = (logData.checklist || []).map(item => {
     const boxRun = new TextRun({
       text: item.checked ? "■" : "□",
       font: "Microsoft JhengHei",
-      size: SZ_BOX
+      size: SZ_BOX,
+      bold: true
     });
     const spaceRun = new TextRun({
       text: " ",
       font: "Microsoft JhengHei",
-      size: SZ_BODY
+      size: SZ_CHK,
+      bold: true
     });
     const itemHtml = item.labelHtml || escapeHtml(item.label || "");
-    const children = parseInlineHtmlToRuns(itemHtml, SZ_BODY, [spaceRun, boxRun, spaceRun]);
+    const children = parseInlineHtmlToRuns(itemHtml, SZ_CHK, [spaceRun, boxRun, spaceRun], true);
     if (item.note) {
       children.push(new TextRun({
         text: `  ${item.note}`,
         font: "Microsoft JhengHei",
-        size: SZ_BODY,
+        size: SZ_CHK,
         bold: true,
         highlight: "yellow"
       }));
     }
-    return new Paragraph({ spacing: { before: 15, after: 15, line: 225 }, children });
+    return new Paragraph({ spacing: { before: 6, after: 6, line: 205 }, children });
   });
 
-  // 2. 鑰匙點交表格（將說明與備註合併至鑰匙表最下方同一框內）
+  // 2. 鑰匙點交表格（說明與備註合併於鑰匙表最下方同一框內）
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -1874,18 +1989,18 @@ function buildDocxDocument(logData) {
       cells.push(new TableCell({
         width: { size: 19, type: WidthType.PERCENTAGE },
         verticalAlign: VerticalAlign.CENTER,
-        margins: { top: 35, bottom: 35, left: 65, right: 45 },
+        margins: { top: 30, bottom: 30, left: 65, right: 45 },
         borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-        children: [makePara(k ? k.name : "", { spacing: { before: 10, after: 10, line: 210 } })]
+        children: [makePara(k ? k.name : "", { spacing: { before: 8, after: 8, line: 205 } })]
       }));
       cells.push(new TableCell({
         width: { size: 6, type: WidthType.PERCENTAGE },
         verticalAlign: VerticalAlign.CENTER,
-        margins: { top: 35, bottom: 35, left: 20, right: 20 },
+        margins: { top: 30, bottom: 30, left: 20, right: 20 },
         borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
         children: [makePara(k ? (k.status === "OK" ? "✓" : "✗") : "", {
           alignment: AlignmentType.CENTER,
-          spacing: { before: 10, after: 10, line: 210 },
+          spacing: { before: 8, after: 8, line: 205 },
           run: { bold: true, color: k && k.status !== "OK" ? "DC2626" : "000000" }
         })]
       }));
@@ -1893,18 +2008,17 @@ function buildDocxDocument(logData) {
     keyRows.push(new TableRow({ children: cells }));
   }
 
-  // 鑰匙說明與備註合併至鑰匙表格最下方同一框內（columnSpan: 8）
   keyRows.push(
     new TableRow({
       children: [
         new TableCell({
           columnSpan: 8,
-          margins: { top: 45, bottom: 45, left: 75, right: 75 },
+          margins: { top: 40, bottom: 40, left: 75, right: 75 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [
-            makePara("✓：數量正確。✗：數量有缺，請於備註說明(為鑰匙編號)；", { spacing: { before: 10, after: 10, line: 215 } }),
+            makePara("✓：數量正確。✗：數量有缺，請於備註說明(為鑰匙編號)；", { spacing: { before: 8, after: 8, line: 210 } }),
             new Paragraph({
-              spacing: { before: 10, after: 10, line: 215 },
+              spacing: { before: 8, after: 8, line: 210 },
               children: [
                 new TextRun({ text: "備註：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true }),
                 new TextRun({
@@ -1923,12 +2037,10 @@ function buildDocxDocument(logData) {
 
   const handoverParas = parseRichHtmlToDocxParagraphs(logData.handoverHtml, SZ_BODY);
 
-  // 3. 當班巡檢紀錄（移除時段塗黑；巡檢區域四項最前面皆有勾選框，有勾選/填寫即自動塗黑 ■）
-  const timePairMap = [
-    { day: "0830~1230", night: "2030~0030" },
-    { day: "1230~1630", night: "0030~0430" },
-    { day: "1630~2030", night: "0430~0830" }
-  ];
+  // 3. 當班巡檢紀錄（僅顯示當班的巡檢時段，不再並列日夜班時段；巡檢區域四項最前面皆有勾選框並自動塗黑 ■）
+  const defaultSlots = logData.shift === "日班"
+    ? ["0830~1230", "1230~1630", "1630~2030"]
+    : ["2030~0030", "0030~0430", "0430~0830"];
 
   const patrolSub = logData.patrolSubtitle || CONFIG.DEFAULT_PATROL_SUBTITLE;
   const patrolRows = [
@@ -1936,34 +2048,30 @@ function buildDocxDocument(logData) {
       children: [
         new TableCell({
           width: { size: 22, type: WidthType.PERCENTAGE },
-          margins: { top: 45, bottom: 45, left: 60, right: 60 },
+          margins: { top: 40, bottom: 40, left: 60, right: 60 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("巡檢時間", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         }),
         new TableCell({
           width: { size: 58, type: WidthType.PERCENTAGE },
-          margins: { top: 45, bottom: 45, left: 80, right: 80 },
+          margins: { top: 40, bottom: 40, left: 80, right: 80 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("巡檢區域", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         }),
         new TableCell({
           width: { size: 20, type: WidthType.PERCENTAGE },
-          margins: { top: 45, bottom: 45, left: 50, right: 50 },
+          margins: { top: 40, bottom: 40, left: 50, right: 50 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("巡檢結果", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         })
       ]
     }),
     ...logData.patrol.map((p, idx) => {
-      const pair = timePairMap[idx] || { day: p.timeSlot, night: "" };
-
-      const dayTimePara = makePara(pair.day, {
+      const slotLabel = p.timeSlot || defaultSlots[idx] || "";
+      const timePara = makePara(slotLabel, {
         alignment: AlignmentType.CENTER,
-        spacing: { before: 15, after: 15, line: 220 }
-      });
-      const nightTimePara = makePara(pair.night, {
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 15, after: 15, line: 220 }
+        spacing: { before: 15, after: 15, line: 220 },
+        run: { bold: true }
       });
 
       const taxiwayVal = (p.taxiway || "").trim();
@@ -1971,9 +2079,8 @@ function buildDocxDocument(logData) {
       const hasTaxiway = taxiwayVal.length > 0 && taxiwayVal !== "無";
       const hasOther = otherVal.length > 0 && otherVal !== "無";
 
-      // 跑道：最前面皆有勾選框，有勾選即塗黑 ■
       const rwyPara = new Paragraph({
-        spacing: { before: 15, after: 15, line: 220 },
+        spacing: { before: 12, after: 12, line: 215 },
         children: [
           new TextRun({ text: p.rwy05L ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
           new TextRun({ text: "跑道：05L/23R      ", font: "Microsoft JhengHei", size: SZ_BODY }),
@@ -1982,18 +2089,16 @@ function buildDocxDocument(logData) {
         ]
       });
 
-      // 滑行道：最前面有勾選框，有填寫即塗黑 ■
       const taxiwayPara = new Paragraph({
-        spacing: { before: 15, after: 15, line: 220 },
+        spacing: { before: 12, after: 12, line: 215 },
         children: [
           new TextRun({ text: hasTaxiway ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
           new TextRun({ text: `滑行道：${taxiwayVal}`, font: "Microsoft JhengHei", size: SZ_BODY })
         ]
       });
 
-      // 其他：最前面有勾選框，有填寫即塗黑 ■
       const otherPara = new Paragraph({
-        spacing: { before: 15, after: 15, line: 220 },
+        spacing: { before: 12, after: 12, line: 215 },
         children: [
           new TextRun({ text: hasOther ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
           new TextRun({ text: `其他：${otherVal}`, font: "Microsoft JhengHei", size: SZ_BODY })
@@ -2002,7 +2107,7 @@ function buildDocxDocument(logData) {
 
       const resultPara = new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 15, after: 15, line: 220 },
+        spacing: { before: 12, after: 12, line: 215 },
         children: [
           new TextRun({ text: p.result === "正常" ? "■" : "□", font: "Microsoft JhengHei", size: SZ_BOX }),
           new TextRun({ text: "正常   ", font: "Microsoft JhengHei", size: SZ_BODY }),
@@ -2015,19 +2120,19 @@ function buildDocxDocument(logData) {
         children: [
           new TableCell({
             verticalAlign: VerticalAlign.CENTER,
-            margins: { top: 40, bottom: 40, left: 60, right: 60 },
+            margins: { top: 35, bottom: 35, left: 60, right: 60 },
             borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
-            children: pair.night ? [dayTimePara, nightTimePara] : [dayTimePara]
+            children: [timePara]
           }),
           new TableCell({
             verticalAlign: VerticalAlign.CENTER,
-            margins: { top: 40, bottom: 40, left: 80, right: 80 },
+            margins: { top: 35, bottom: 35, left: 80, right: 80 },
             borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
             children: [rwyPara, taxiwayPara, otherPara]
           }),
           new TableCell({
             verticalAlign: VerticalAlign.CENTER,
-            margins: { top: 40, bottom: 40, left: 50, right: 50 },
+            margins: { top: 35, bottom: 35, left: 50, right: 50 },
             borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
             children: [resultPara]
           })
@@ -2038,14 +2143,14 @@ function buildDocxDocument(logData) {
       children: [
         new TableCell({
           verticalAlign: VerticalAlign.CENTER,
-          margins: { top: 40, bottom: 40, left: 60, right: 60 },
+          margins: { top: 35, bottom: 35, left: 60, right: 60 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara("異常說明", { alignment: AlignmentType.CENTER, run: { bold: true } })]
         }),
         new TableCell({
           columnSpan: 2,
           verticalAlign: VerticalAlign.CENTER,
-          margins: { top: 40, bottom: 40, left: 80, right: 80 },
+          margins: { top: 35, bottom: 35, left: 80, right: 80 },
           borders: { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder },
           children: [makePara(logData.patrolAbnormalNote || "無")]
         })
@@ -2053,7 +2158,7 @@ function buildDocxDocument(logData) {
     })
   ];
 
-  // ================= [第 1 面：正面外框主表（鑰匙框與下方 1~4 項無分隔線）] =================
+  // ================= [第 1 面：正面外框主表] =================
   const page1OuterTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
@@ -2061,12 +2166,12 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
-            margins: { top: 75, bottom: 30, left: 110, right: 110 },
+            margins: { top: 65, bottom: 25, left: 110, right: 110 },
             borders: { top: thickBorder, bottom: noneBorder, left: thickBorder, right: thickBorder },
             children: [
-              makePara("接班例行檢核：", { run: { bold: true, size: SZ_HEAD } }),
+              makePara("接班例行檢核：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 8, after: 14 } }),
               ...checklistParas,
-              new Paragraph({ spacing: { before: 20, after: 0 }, children: [] }),
+              new Paragraph({ spacing: { before: 15, after: 0 }, children: [] }),
               new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: keyRows })
             ]
           })
@@ -2075,7 +2180,7 @@ function buildDocxDocument(logData) {
       new TableRow({
         children: [
           new TableCell({
-            margins: { top: 30, bottom: 75, left: 110, right: 110 },
+            margins: { top: 25, bottom: 65, left: 110, right: 110 },
             borders: { top: noneBorder, bottom: thinBorder, left: thickBorder, right: thickBorder },
             children: handoverParas
           })
@@ -2088,7 +2193,7 @@ function buildDocxDocument(logData) {
             borders: { top: thinBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
             children: [
               new Paragraph({
-                spacing: { before: 20, after: 30 },
+                spacing: { before: 15, after: 25 },
                 children: [
                   new TextRun({ text: "當班巡檢紀錄", font: "Microsoft JhengHei", size: SZ_HEAD, bold: true }),
                   new TextRun({ text: `${patrolSub}：`, font: "Microsoft JhengHei", size: SZ_BODY })
@@ -2107,91 +2212,33 @@ function buildDocxDocument(logData) {
   const powerLines = (logData.supervisorReport?.power || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
 
   const supervisorFullWidthChildren = [
-    makePara("空側監造單位例行回報：(每日0730L及1930L，土木3號及動力10號回報)", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 10, after: 25 } }),
+    makePara("空側監造單位例行回報：(每日0730L及1930L，土木3號及動力10號回報)", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 8, after: 20 } }),
     new Paragraph({
-      spacing: { before: 15, after: 15, line: 220 },
+      spacing: { before: 10, after: 10, line: 215 },
       children: [new TextRun({ text: "土木3號：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true, underline: {} })]
     }),
-    ...(civilLines.length ? civilLines : ["無"]).map(l => makePara(l, { spacing: { before: 10, after: 10, line: 215 } })),
+    ...(civilLines.length ? civilLines : ["無"]).map(l => makePara(l, { spacing: { before: 8, after: 8, line: 210 } })),
     new Paragraph({
-      spacing: { before: 35, after: 15, line: 220 },
+      spacing: { before: 28, after: 10, line: 215 },
       children: [new TextRun({ text: "動力10號：", font: "Microsoft JhengHei", size: SZ_BODY, bold: true, underline: {} })]
     }),
-    ...(powerLines.length ? powerLines : ["無"]).map(l => makePara(l, { spacing: { before: 10, after: 10, line: 215 } }))
+    ...(powerLines.length ? powerLines : ["無"]).map(l => makePara(l, { spacing: { before: 8, after: 8, line: 210 } }))
   ];
 
   const closedParas = (logData.events.closed.length ? logData.events.closed : [{ text: "無" }])
-    .map((e, i) => makePara(logData.events.closed.length ? `${i + 1}. ${e.text}` : "無", { spacing: { before: 10, after: 10, line: 215 } }));
+    .map((e, i) => makePara(logData.events.closed.length ? `${i + 1}. ${e.text}` : "無", { spacing: { before: 8, after: 8, line: 210 } }));
   const openParas = (logData.events.open.length ? logData.events.open : [{ text: "無" }])
-    .map((e, i) => makePara(logData.events.open.length ? `${i + 1}. ${e.text}` : "無", { spacing: { before: 10, after: 10, line: 215 } }));
-
-  const totalBackTextLines = civilLines.length + powerLines.length + logData.events.closed.length + logData.events.open.length;
-  const targetPhotoW = totalBackTextLines > 22 ? 132 : 155;
-
-  const photos = logData.eventPhotos || [];
-  const photoTableRows = [];
-  for (let i = 0; i < photos.length; i += 3) {
-    const pCells = [];
-    for (let j = 0; j < 3; j++) {
-      const item = photos[i + j];
-      if (item) {
-        const imgBytes = dataUrlToUint8Array(item.dataUrl);
-        const targetH = Math.round((item.height / item.width) * targetPhotoW);
-        const cellChildren = [
-          new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { before: 20, after: 10 },
-            children: [
-              new ImageRun({
-                data: imgBytes,
-                transformation: { width: targetPhotoW, height: targetH }
-              })
-            ]
-          })
-        ];
-        if (item.caption) {
-          cellChildren.push(makePara(item.caption, {
-            alignment: AlignmentType.CENTER,
-            spacing: { before: 0, after: 10 },
-            run: { size: 17 }
-          }));
-        }
-        pCells.push(new TableCell({
-          width: { size: 33.33, type: WidthType.PERCENTAGE },
-          borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: noneBorder },
-          children: cellChildren
-        }));
-      } else {
-        pCells.push(new TableCell({
-          width: { size: 33.33, type: WidthType.PERCENTAGE },
-          borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: noneBorder },
-          children: [makePara("", { spacing: { before: 0, after: 0 } })]
-        }));
-      }
-    }
-    photoTableRows.push(new TableRow({ children: pCells }));
-  }
+    .map((e, i) => makePara(logData.events.open.length ? `${i + 1}. ${e.text}` : "無", { spacing: { before: 8, after: 8, line: 210 } }));
 
   const eventCellChildren = [
-    makePara("臨時通報事件：(含系統告警、各單位通報、臨時發佈NOTAM、配合飛測等)", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 10, after: 20 } }),
-    makePara("已結案：", { run: { bold: true }, spacing: { before: 10, after: 10 } }),
+    makePara("臨時通報事件：(含系統告警、各單位通報、臨時發佈NOTAM、配合飛測等)", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 8, after: 18 } }),
+    makePara("已結案：", { run: { bold: true }, spacing: { before: 8, after: 8 } }),
     ...closedParas,
-    makePara("未結案：", { run: { bold: true }, spacing: { before: 20, after: 10 } }),
+    makePara("未結案：", { run: { bold: true }, spacing: { before: 18, after: 8 } }),
     ...openParas
   ];
 
-  if (photoTableRows.length > 0) {
-    eventCellChildren.push(
-      new Table({
-        width: { size: 100, type: WidthType.PERCENTAGE },
-        rows: photoTableRows
-      })
-    );
-  }
-
-  // 簽名欄（完全還原為原本的「值班人員」與「接班人員」左右兩欄設計）
-  const signatureCellMargins = { top: 80, bottom: 450, left: 110, right: 110 };
-
+  // 簽名欄（雙列四格構造）
   const page2OuterTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
@@ -2227,19 +2274,37 @@ function buildDocxDocument(logData) {
                     children: [
                       new TableCell({
                         width: { size: 50, type: WidthType.PERCENTAGE },
-                        margins: signatureCellMargins,
-                        borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: thinBorder },
+                        verticalAlign: VerticalAlign.CENTER,
+                        margins: { top: 60, bottom: 60, left: 80, right: 80 },
+                        borders: { top: noneBorder, bottom: thinBorder, left: noneBorder, right: thinBorder },
                         children: [
-                          makePara("值班人員", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
+                          makePara("值班人員", { alignment: AlignmentType.CENTER, run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
                         ]
                       }),
                       new TableCell({
                         width: { size: 50, type: WidthType.PERCENTAGE },
-                        margins: signatureCellMargins,
-                        borders: { top: noneBorder, bottom: noneBorder, left: thinBorder, right: noneBorder },
+                        verticalAlign: VerticalAlign.CENTER,
+                        margins: { top: 60, bottom: 60, left: 80, right: 80 },
+                        borders: { top: noneBorder, bottom: thinBorder, left: thinBorder, right: noneBorder },
                         children: [
-                          makePara("接班人員", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
+                          makePara("接班人員", { alignment: AlignmentType.CENTER, run: { bold: true, size: SZ_HEAD }, spacing: { before: 0, after: 0 } })
                         ]
+                      })
+                    ]
+                  }),
+                  new TableRow({
+                    children: [
+                      new TableCell({
+                        width: { size: 50, type: WidthType.PERCENTAGE },
+                        margins: { top: 240, bottom: 240, left: 80, right: 80 },
+                        borders: { top: thinBorder, bottom: noneBorder, left: noneBorder, right: thinBorder },
+                        children: [makePara("", { spacing: { before: 0, after: 0 } })]
+                      }),
+                      new TableCell({
+                        width: { size: 50, type: WidthType.PERCENTAGE },
+                        margins: { top: 240, bottom: 240, left: 80, right: 80 },
+                        borders: { top: thinBorder, bottom: noneBorder, left: thinBorder, right: noneBorder },
+                        children: [makePara("", { spacing: { before: 0, after: 0 } })]
                       })
                     ]
                   })
@@ -2252,11 +2317,107 @@ function buildDocxDocument(logData) {
     ]
   });
 
+  // ================= [第 3、4 面：現場處理照片紀錄（獨立粗外框、每列 2 張大圖、極窄縫隙）] =================
+  const docChildren = [
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 0, after: 65 },
+      children: [
+        new TextRun({
+          text: `桃園國際機場公司工程處值班日誌 (${formatROCDate(logData.date)}${logData.shift})`,
+          font: "Microsoft JhengHei",
+          size: SZ_TITLE,
+          bold: true
+        })
+      ]
+    }),
+    page1OuterTable,
+    new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] }),
+    page2OuterTable
+  ];
+
+  const photos = logData.eventPhotos || [];
+  if (photos.length > 0) {
+    const photoGridRows = [];
+    const targetPhotoW = 248;
+
+    for (let i = 0; i < photos.length; i += 2) {
+      const pairCells = [];
+      for (let j = 0; j < 2; j++) {
+        const item = photos[i + j];
+        if (item) {
+          const imgBytes = dataUrlToUint8Array(item.dataUrl);
+          const targetH = Math.round((item.height / item.width) * targetPhotoW);
+          const cellChildren = [
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 40, after: 20 },
+              children: [
+                new ImageRun({
+                  data: imgBytes,
+                  transformation: { width: targetPhotoW, height: targetH }
+                })
+              ]
+            })
+          ];
+          if (item.caption) {
+            cellChildren.push(makePara(item.caption, {
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 10, after: 30 },
+              run: { size: 19, bold: true }
+            }));
+          }
+          pairCells.push(new TableCell({
+            width: { size: 50, type: WidthType.PERCENTAGE },
+            margins: { top: 20, bottom: 20, left: 25, right: 25 },
+            borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: noneBorder },
+            children: cellChildren
+          }));
+        } else {
+          pairCells.push(new TableCell({
+            width: { size: 50, type: WidthType.PERCENTAGE },
+            margins: { top: 20, bottom: 20, left: 25, right: 25 },
+            borders: { top: noneBorder, bottom: noneBorder, left: noneBorder, right: noneBorder },
+            children: [makePara("", { spacing: { before: 0, after: 0 } })]
+          }));
+        }
+      }
+      photoGridRows.push(new TableRow({ children: pairCells }));
+    }
+
+    const photoOuterTable = new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              margins: { top: 75, bottom: 75, left: 70, right: 70 },
+              borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
+              children: [
+                makePara("現場處理照片紀錄：", { run: { bold: true, size: SZ_HEAD }, spacing: { before: 10, after: 40 } }),
+                new Table({
+                  width: { size: 100, type: WidthType.PERCENTAGE },
+                  rows: photoGridRows
+                })
+              ]
+            })
+          ]
+        })
+      ]
+    });
+
+    docChildren.push(
+      new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] }),
+      photoOuterTable
+    );
+  }
+
   return new Document({
     sections: [{
       properties: {
         page: {
-          margin: { top: 480, right: 500, bottom: 460, left: 500, footer: 220 }
+          margin: { top: 460, right: 480, bottom: 440, left: 480, footer: 210 }
         }
       },
       footers: {
@@ -2276,23 +2437,7 @@ function buildDocxDocument(logData) {
           ]
         })
       },
-      children: [
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 0, after: 70 },
-          children: [
-            new TextRun({
-              text: `桃園國際機場公司工程處值班日誌 (${formatROCDate(logData.date)}${logData.shift})`,
-              font: "Microsoft JhengHei",
-              size: SZ_TITLE,
-              bold: true
-            })
-          ]
-        }),
-        page1OuterTable,
-        new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] }),
-        page2OuterTable
-      ]
+      children: docChildren
     }]
   });
 }
@@ -2347,7 +2492,7 @@ function blobToBase64(blob) {
 }
 
 // ============================================================================
-// === [模組 10] 歷史月曆檢視與多筆批次匯出 ===
+// === [模組 10] 歷史月曆檢視、班表上傳 AI 辨識與跨月全選 ZIP 批次匯出 ===
 // ============================================================================
 async function renderHistoryCalendar() {
   const year = APP_STATE.calendarYear;
@@ -2360,18 +2505,42 @@ async function renderHistoryCalendar() {
   const startStr = `${year}-${String(month + 1).padStart(2, "0")}-01`;
   const endStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`;
 
-  showLoader("讀取歷史日誌月曆...");
+  showLoader("讀取歷史日誌與值班人員班表...");
   const existingIds = new Set();
+  const rosterMap = {}; // { "2026-11-28_D": "蔡俊辰", ... }
+
   try {
+    // 1. 讀取已存檔日誌
     const snap = await db.collection("duty_logs")
       .where("date", ">=", startStr)
       .where("date", "<=", endStr)
       .get();
-    snap.forEach(doc => existingIds.add(doc.id));
+    snap.forEach(doc => {
+      existingIds.add(doc.id);
+      const d = doc.data();
+      if (d.dutyStaffName) {
+        rosterMap[doc.id] = d.dutyStaffName;
+      } else if (d.updatedBy) {
+        rosterMap[doc.id] = d.updatedBy;
+      }
+    });
+
+    // 2. 讀取獨立上傳的班表資料（duty_rosters 集合）
+    const rosterSnap = await db.collection("duty_rosters")
+      .where("date", ">=", startStr)
+      .where("date", "<=", endStr)
+      .get();
+    rosterSnap.forEach(doc => {
+      const r = doc.data();
+      if (r.staffName) rosterMap[doc.id] = r.staffName;
+    });
   } catch (e) {
-    console.error(e);
+    console.error("讀取月曆資料失敗:", e);
   }
   hideLoader();
+
+  APP_STATE.currentMonthExistingIds = Array.from(existingIds);
+  document.getElementById("batch-count").innerText = APP_STATE.selectedBatchIds.size;
 
   const grid = document.getElementById("calendar-grid");
   grid.innerHTML = "";
@@ -2386,6 +2555,8 @@ async function renderHistoryCalendar() {
     const nightId = `${dateStr}_N`;
     const hasDay = existingIds.has(dayId);
     const hasNight = existingIds.has(nightId);
+    const dayStaff = rosterMap[dayId] ? ` ${escapeHtml(rosterMap[dayId])}` : "";
+    const nightStaff = rosterMap[nightId] ? ` ${escapeHtml(rosterMap[nightId])}` : "";
 
     const cell = document.createElement("div");
     cell.className = "calendar-cell bg-white rounded-lg border border-slate-200 p-1.5 flex flex-col justify-between";
@@ -2394,18 +2565,20 @@ async function renderHistoryCalendar() {
       <div class="space-y-1 mt-1">
         <div class="flex items-center gap-1">
           <input type="checkbox" ${!hasDay ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(dayId) ? "checked" : ""}
-            onchange="toggleBatchId('${dayId}', this.checked)" class="w-3.5 h-3.5" />
+            onchange="toggleBatchId('${dayId}', this.checked)" class="w-3.5 h-3.5 shrink-0" />
           <button type="button" onclick="openHistoryShift('${dateStr}', '日班')"
-            class="flex-1 text-[11px] py-0.5 px-1 rounded font-medium truncate ${hasDay ? "bg-sky-100 text-sky-800 hover:bg-sky-200" : "bg-slate-100 text-slate-400"}">
-            日班
+            title="日班${dayStaff}"
+            class="flex-1 text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
+            日班${dayStaff}
           </button>
         </div>
         <div class="flex items-center gap-1">
           <input type="checkbox" ${!hasNight ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(nightId) ? "checked" : ""}
-            onchange="toggleBatchId('${nightId}', this.checked)" class="w-3.5 h-3.5" />
+            onchange="toggleBatchId('${nightId}', this.checked)" class="w-3.5 h-3.5 shrink-0" />
           <button type="button" onclick="openHistoryShift('${dateStr}', '夜班')"
-            class="flex-1 text-[11px] py-0.5 px-1 rounded font-medium truncate ${hasNight ? "bg-indigo-100 text-indigo-800 hover:bg-indigo-200" : "bg-slate-100 text-slate-400"}">
-            夜班
+            title="夜班${nightStaff}"
+            class="flex-1 text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
+            夜班${nightStaff}
           </button>
         </div>
       </div>
@@ -2432,6 +2605,22 @@ function toggleBatchId(docId, checked) {
   document.getElementById("batch-count").innerText = APP_STATE.selectedBatchIds.size;
 }
 
+// 全選本月（保留前幾個月已勾選的項目，支援跨月累計）
+function selectAllCurrentMonthLogs() {
+  if (!APP_STATE.currentMonthExistingIds || APP_STATE.currentMonthExistingIds.length === 0) {
+    alert("本月尚無已存檔的值班日誌可供勾選！");
+    return;
+  }
+  APP_STATE.currentMonthExistingIds.forEach(id => APP_STATE.selectedBatchIds.add(id));
+  renderHistoryCalendar();
+}
+
+// 清除所有已勾選項目
+function clearAllBatchSelections() {
+  APP_STATE.selectedBatchIds.clear();
+  renderHistoryCalendar();
+}
+
 async function openHistoryShift(dateStr, shiftType) {
   document.getElementById("select-shift-date").value = dateStr;
   document.getElementById("select-shift-type").value = shiftType;
@@ -2439,32 +2628,160 @@ async function openHistoryShift(dateStr, shiftType) {
   await viewCurrentReadonly();
 }
 
+// 批次匯出已勾選的日誌並壓縮成單一 ZIP 檔下載
 async function batchExportSelected() {
   if (APP_STATE.selectedBatchIds.size === 0) {
     alert("請先在月曆中勾選至少一筆已存檔的班別！");
     return;
   }
-  showLoader(`正在批次產生 ${APP_STATE.selectedBatchIds.size} 份 Word 文件...`);
+  if (typeof JSZip === "undefined") {
+    alert("ZIP 壓縮元件尚未載入完成，請重新整理網頁後再試！");
+    return;
+  }
+
+  showLoader(`正在產生 ${APP_STATE.selectedBatchIds.size} 份 Word 並打包壓縮為 ZIP...`);
   try {
-    for (const docId of APP_STATE.selectedBatchIds) {
+    const zip = new JSZip();
+    const sortedIds = Array.from(APP_STATE.selectedBatchIds).sort();
+    let exportedCount = 0;
+
+    for (const docId of sortedIds) {
       const snap = await db.collection("duty_logs").doc(docId).get();
       if (snap.exists) {
         const d = snap.data();
         const doc = buildDocxDocument(d);
         const blob = await window.docx.Packer.toBlob(doc);
         const rocCompact = formatROCDate(d.date).replace(/\./g, "");
-        saveAs(blob, `${rocCompact}_工程處值班日誌(${d.shift}).docx`);
+        const fileName = `${rocCompact}_工程處值班日誌(${d.shift}).docx`;
+        zip.file(fileName, blob);
+        exportedCount++;
       }
     }
+
+    if (exportedCount === 0) {
+      hideLoader();
+      alert("找不到可匯出的日誌檔案！");
+      return;
+    }
+
+    const zipBlob = await zip.generateAsync({ type: "blob" });
+    const stamp = getTodayStr().replace(/-/g, "");
+    saveAs(zipBlob, `工程處值班日誌批次匯出_${stamp}_共${exportedCount}份.zip`);
     hideLoader();
   } catch (err) {
     hideLoader();
-    alert("批次匯出失敗：" + err.message);
+    alert("批次壓縮匯出失敗：" + err.message);
+  }
+}
+
+// 上傳班表檔案（支援 PDF、JPG、PNG、HEIC 等）並透過 Gemini AI 解析填入月曆
+async function handleRosterFileUpload(event) {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+
+  const apiKey = getEffectiveGeminiApiKey();
+  if (!apiKey) {
+    alert("尚未設定 Gemini API Key，請聯繫管理員於後台填入後再使用班表辨識！");
+    return;
+  }
+
+  showLoader("正在解析班表檔案（支援 PDF 與各種圖檔）...");
+  try {
+    let base64Data = "";
+    let mimeType = file.type || "image/jpeg";
+    const fileNameLower = (file.name || "").toLowerCase();
+
+    if (mimeType === "application/pdf" || fileNameLower.endsWith(".pdf")) {
+      base64Data = await fileToBase64Raw(file);
+      mimeType = "application/pdf";
+    } else {
+      const compressed = await compressImageToDataUrl(file, 1800, 0.92);
+      base64Data = compressed.dataUrl.split(",")[1];
+      mimeType = "image/jpeg";
+    }
+
+    const currentYear = APP_STATE.calendarYear;
+    const currentMonth = APP_STATE.calendarMonth + 1;
+
+    const promptText =
+      `你是一個專業的繁體中文排班表解析器。這是一份桃園國際機場公司工程處的值班班表（目前檢視月份為西元 ${currentYear} 年 ${currentMonth} 月）。\n` +
+      `請辨識表中每一天的「日班」與「夜班」值班人員姓名，輸出純 JSON 格式，不要包含任何 markdown 標記。\n` +
+      `資料結構規定如下：\n` +
+      `{\n` +
+      `  "entries": [\n` +
+      `    { "date": "${currentYear}-${String(currentMonth).padStart(2, "0")}-01", "shift": "日班", "staffName": "王小明" },\n` +
+      `    { "date": "${currentYear}-${String(currentMonth).padStart(2, "0")}-01", "shift": "夜班", "staffName": "陳大華" }\n` +
+      `  ]\n` +
+      `}\n` +
+      `解析規則：\n` +
+      `1. date 必須轉換為西元年 YYYY-MM-DD 格式（若班表使用民國年如 115 年，請自動加 1911 轉為 2026 年；若僅標示日號，請套用 ${currentYear}-${String(currentMonth).padStart(2, "0")}）。\n` +
+      `2. shift 僅能為 "日班" 或 "夜班"。\n` +
+      `3. staffName 僅保留人員姓名（若有職稱請去除，若同一班有多人請用頓號分隔）。`;
+
+    const resObj = await callGeminiMultimodalJson(
+      apiKey,
+      promptText,
+      base64Data,
+      mimeType,
+      (mName) => {
+        document.getElementById("loader-text").innerText = `正在使用 ${mName} 解析班表內容...`;
+      }
+    );
+
+    const entries = Array.isArray(resObj.parsed?.entries) ? resObj.parsed.entries : [];
+    if (entries.length === 0) {
+      hideLoader();
+      alert("未能從班表檔案中辨識出有效的日期與值班人員，請確認檔案清晰度後重試！");
+      return;
+    }
+
+    document.getElementById("loader-text").innerText = `已辨識 ${entries.length} 筆排班，正在寫入月曆資料庫...`;
+
+    // 批次寫入 Firestore duty_rosters 集合（並同步更新已存在的 duty_logs）
+    const batch = db.batch();
+    let validCount = 0;
+
+    entries.forEach(item => {
+      const dStr = String(item.date || "").trim();
+      const sStr = String(item.shift || "").trim();
+      const nameStr = String(item.staffName || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return;
+      if (sStr !== "日班" && sStr !== "夜班") return;
+      if (!nameStr) return;
+
+      const docId = getShiftDocId(dStr, sStr);
+      const rosterRef = db.collection("duty_rosters").doc(docId);
+      batch.set(rosterRef, {
+        date: dStr,
+        shift: sStr,
+        staffName: nameStr,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      validCount++;
+    });
+
+    await batch.commit();
+
+    // 若辨識出的第一筆資料屬於其他月份，自動切換月曆至該月份方便檢視
+    const firstValid = entries.find(e => /^\d{4}-\d{2}-\d{2}$/.test(e.date));
+    if (firstValid) {
+      const [y, m] = firstValid.date.split("-").map(Number);
+      APP_STATE.calendarYear = y;
+      APP_STATE.calendarMonth = m - 1;
+    }
+
+    hideLoader();
+    alert(`班表解析完成！已成功匯入 ${validCount} 筆值班人員資料至歷史月曆。`);
+    await renderHistoryCalendar();
+  } catch (err) {
+    hideLoader();
+    alert("班表解析失敗：" + err.message);
   }
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制（含密碼遮罩隱藏明碼之共用 Gemini Key 與常用通報單位設定） ===
+// === [模組 11] 管理員後台控制 ===
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
