@@ -686,7 +686,6 @@ function updateWordPageEstimate() {
     }, 0);
   };
 
-  // 第 1 面行數估算（A4 安全容量 45 行）
   const chkLines = (d.checklist || []).length * 1.35;
   const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.35 + 2.5;
   const handoverDiv = document.createElement("div");
@@ -696,7 +695,6 @@ function updateWordPageEstimate() {
   const p1Total = chkLines + keyLines + handoverLines + patrolLines;
   const p1Pages = p1Total > 45 ? 2 : 1;
 
-  // 第 2 面行數估算（扣掉雙列簽章欄後，上方兩區安全容量 48 行）
   const civilLines = countWrappedLines(d.supervisorReport?.civil || "無") + 1.2;
   const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.4;
   const closedLines = (d.events?.closed?.length ? d.events.closed : [{ text: "無" }])
@@ -706,7 +704,6 @@ function updateWordPageEstimate() {
   const p2TextTotal = civilLines + powerLines + closedLines + openLines;
   const p2Pages = p2TextTotal > 48 ? 2 : 1;
 
-  // 依每列 2 張大圖（寬 265pt）的實際總高度計算照片頁數（每頁可用高度約 740pt）
   const photos = d.eventPhotos || [];
   let photoPages = 0;
   if (photos.length > 0) {
@@ -1267,7 +1264,7 @@ function setPatrolResult(idx, res) {
 }
 
 // ============================================================================
-// === 監造回報智慧排版（支援二次重排拆解、併入無編號延續行、依 Word 粗外框寬度最大化合併） ===
+// === 監造回報智慧排版 ===
 // ============================================================================
 function getVisualTextWidth(str) {
   let units = 0;
@@ -1369,12 +1366,31 @@ function autoFormatReport(type) {
 }
 
 // ============================================================================
-// === AI 圖片辨識工作區 ===
+// === AI 智慧辨識工作區（支援截圖辨識 ＋ 貼上文字辨識） ===
 // ============================================================================
 let AI_SCAN_STATE = {
   base64Data: null,
-  mimeType: "image/jpeg"
+  mimeType: "image/jpeg",
+  activeMode: "image"
 };
+
+function switchAiInputMode(mode) {
+  AI_SCAN_STATE.activeMode = mode;
+  const isImage = mode === "image";
+  document.getElementById("ai-image-mode-panel").classList.toggle("hidden", !isImage);
+  document.getElementById("ai-text-mode-panel").classList.toggle("hidden", isImage);
+
+  const tabImg = document.getElementById("ai-mode-tab-image");
+  const tabTxt = document.getElementById("ai-mode-tab-text");
+  if (isImage) {
+    tabImg.className = "px-2.5 py-1 rounded-md bg-indigo-600 text-white transition";
+    tabTxt.className = "px-2.5 py-1 rounded-md text-indigo-700 hover:bg-indigo-50 transition";
+  } else {
+    tabTxt.className = "px-2.5 py-1 rounded-md bg-indigo-600 text-white transition";
+    tabImg.className = "px-2.5 py-1 rounded-md text-indigo-700 hover:bg-indigo-50 transition";
+    setTimeout(() => document.getElementById("ai-raw-text-input")?.focus(), 50);
+  }
+}
 
 function getEffectiveGeminiApiKey() {
   const localKey = (localStorage.getItem(LOCAL_OVERRIDE_GEMINI_KEY) || "").trim();
@@ -1430,10 +1446,15 @@ function initAiPasteListener() {
 
   window.addEventListener("paste", (e) => {
     if (!APP_STATE.isEditMode) return;
+    // 若使用者正在文字辨識框內貼上純文字，交由 textarea 原生貼上處理
+    const activeTag = document.activeElement?.id;
+    if (activeTag === "ai-raw-text-input") return;
+
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
       if (item.type.startsWith("image/")) {
+        switchAiInputMode("image");
         const file = item.getAsFile();
         if (file) prepareAiPreviewFile(file);
         break;
@@ -1514,7 +1535,7 @@ async function getAvailableGeminiModels(apiKey) {
   return ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
 }
 
-async function callGeminiMultimodalJson(apiKey, promptText, base64Data, mimeType, onProgress) {
+async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
   const candidateModels = await getAvailableGeminiModels(apiKey);
   let lastError = "";
 
@@ -1528,12 +1549,7 @@ async function callGeminiMultimodalJson(apiKey, promptText, base64Data, mimeType
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: promptText },
-              { inline_data: { mime_type: mimeType, data: base64Data } }
-            ]
-          }],
+          contents: [{ parts: partsPayload }],
           generationConfig: {
             temperature: 0.1,
             maxOutputTokens: 8192,
@@ -1560,6 +1576,47 @@ async function callGeminiMultimodalJson(apiKey, promptText, base64Data, mimeType
   throw new Error(lastError || "Gemini API 呼叫失敗");
 }
 
+function buildEventExtractionPrompt(extraText = "") {
+  let base =
+    "你是一個專業的繁體中文值班日誌事件整理器，負責將「臨時通報事件」整理為純 JSON 格式，不要包含任何 markdown 標記。\n" +
+    "資料結構規定如下：\n" +
+    "{\n" +
+    '  "closed": ["已結案事件1", "已結案事件2"],\n' +
+    '  "open": ["未結案事件1", "未結案事件2"]\n' +
+    "}\n" +
+    "整理規則：\n" +
+    "1. 自動去除每條開頭的流水編號（例如 1. 2. 3.）或「已結案：」「未結案：」標題字樣。\n" +
+    "2. 若某筆事件缺少日期、時間、通報單位或處理進度等任一部分，請勿報錯或跳過，直接在該缺少的位置補上「(未填寫)」即可。\n" +
+    "3. 若某區塊沒有任何事件，請回傳空陣列 []。";
+
+  if (extraText) {
+    base += "\n\n以下為同仁貼上的原始文字內容：\n" + extraText;
+  }
+  return base;
+}
+
+function applyParsedEventsToVerifyPanel(parsedResult, usedModel) {
+  const closedItems = (Array.isArray(parsedResult.closed) ? parsedResult.closed : [])
+    .map(t => String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim())
+    .filter(Boolean);
+
+  const openItems = (Array.isArray(parsedResult.open) ? parsedResult.open : [])
+    .map(t => {
+      const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
+      if (!cleanT) return "";
+      return cleanT.startsWith("(續前班)") ? cleanT : `(續前班)${cleanT}`;
+    })
+    .filter(Boolean);
+
+  APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
+  document.getElementById("ai-model-used-tag").innerText = `通道：${usedModel}`;
+  document.getElementById("ai-json-editor").value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);
+  renderAiVerifyCards();
+  switchAiResultTab("card");
+  document.getElementById("ai-verify-panel").classList.remove("hidden");
+}
+
+// 截圖辨識入口
 async function startAiDutyOcrScan() {
   const apiKey = getEffectiveGeminiApiKey();
   if (!apiKey) {
@@ -1576,33 +1633,20 @@ async function startAiDutyOcrScan() {
   btn.disabled = true;
   btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在查詢可用模型...`;
 
-  const promptText =
-    "你是一個專業的繁體中文文件辨識器。這是一張桃園國際機場公司工程處值班日誌的『臨時通報事件』截圖。\n" +
-    "請分析圖片中『已結案：』與『未結案：』底下的每一條事件內容，輸出純 JSON 格式，不要包含任何 markdown 標記。\n" +
-    "資料結構規定如下：\n" +
-    "{\n" +
-    '  "closed": ["已結案事件1", "已結案事件2"],\n' +
-    '  "open": ["未結案事件1", "未結案事件2"]\n' +
-    "}\n" +
-    "辨識規則：\n" +
-    "1. 自動去除每條開頭的流水編號（例如 1. 2. 3.）。\n" +
-    "2. 若某筆事件在圖片中缺少日期、時間、通報單位或處理進度等任一部分，請勿報錯或跳過，直接在該缺少的位置補上「(未填寫)」即可。\n" +
-    "3. 若某區塊底下沒有任何事件，請回傳空陣列 []。";
+  const promptText = buildEventExtractionPrompt();
+  const partsPayload = [
+    { text: promptText },
+    { inline_data: { mime_type: AI_SCAN_STATE.mimeType, data: AI_SCAN_STATE.base64Data } }
+  ];
 
   let parsedResult = null;
   let usedModel = "";
   let lastError = "";
 
   try {
-    const resObj = await callGeminiMultimodalJson(
-      apiKey,
-      promptText,
-      AI_SCAN_STATE.base64Data,
-      AI_SCAN_STATE.mimeType,
-      (mName, idx, total) => {
-        btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${mName} 辨識中 (${idx}/${total})...`;
-      }
-    );
+    const resObj = await callGeminiJsonModel(apiKey, partsPayload, (mName, idx, total) => {
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${mName} 辨識中 (${idx}/${total})...`;
+    });
     parsedResult = resObj.parsed;
     usedModel = resObj.model;
   } catch (err) {
@@ -1637,24 +1681,74 @@ async function startAiDutyOcrScan() {
     return;
   }
 
-  const closedItems = (Array.isArray(parsedResult.closed) ? parsedResult.closed : [])
-    .map(t => String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim())
-    .filter(Boolean);
+  applyParsedEventsToVerifyPanel(parsedResult, usedModel);
+}
 
-  const openItems = (Array.isArray(parsedResult.open) ? parsedResult.open : [])
-    .map(t => {
-      const cleanT = String(t || "").replace(/^\d+[\.\、\)]\s*/, "").trim();
-      if (!cleanT) return "";
-      return cleanT.startsWith("(續前班)") ? cleanT : `(續前班)${cleanT}`;
-    })
-    .filter(Boolean);
+// 貼上文字辨識入口
+async function startAiTextParseScan() {
+  const apiKey = getEffectiveGeminiApiKey();
+  if (!apiKey) {
+    alert("尚未設定 Gemini API Key，請聯繫管理員於後台填入，或點選「臨時切換本機金鑰」貼上！");
+    return;
+  }
+  const rawTextInput = (document.getElementById("ai-raw-text-input")?.value || "").trim();
+  if (!rawTextInput) {
+    alert("請先在文字框中貼上要辨識的通報事件內容！");
+    document.getElementById("ai-raw-text-input")?.focus();
+    return;
+  }
 
-  APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
-  document.getElementById("ai-model-used-tag").innerText = `通道：${usedModel}`;
-  document.getElementById("ai-json-editor").value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);
-  renderAiVerifyCards();
-  switchAiResultTab("card");
-  document.getElementById("ai-verify-panel").classList.remove("hidden");
+  const btn = document.getElementById("btn-start-ai-text-scan");
+  const btnTxt = document.getElementById("btn-ai-text-scan-text");
+  btn.disabled = true;
+  btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在解析文字內容...`;
+
+  const promptText = buildEventExtractionPrompt(rawTextInput);
+  const partsPayload = [{ text: promptText }];
+
+  let parsedResult = null;
+  let usedModel = "";
+  let lastError = "";
+
+  try {
+    const resObj = await callGeminiJsonModel(apiKey, partsPayload, (mName, idx, total) => {
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${mName} 解析中 (${idx}/${total})...`;
+    });
+    parsedResult = resObj.parsed;
+    usedModel = resObj.model;
+  } catch (err) {
+    lastError = err.message;
+    if (CONFIG.GAS_WEB_APP_URL) {
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 切換雲端代理通道解析中...`;
+      try {
+        const gasRes = await fetch(CONFIG.GAS_WEB_APP_URL, {
+          method: "POST",
+          body: JSON.stringify({
+            action: "ai_text_events",
+            apiKey: apiKey,
+            rawText: rawTextInput
+          })
+        });
+        const gasData = await gasRes.json();
+        if (gasData.success) {
+          parsedResult = { closed: gasData.closed || [], open: gasData.open || [] };
+          usedModel = `${gasData.model || "Gemini"} (GAS代理)`;
+        } else {
+          lastError = gasData.message || lastError;
+        }
+      } catch (_) {}
+    }
+  }
+
+  btn.disabled = false;
+  btnTxt.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i> 開始解析貼上文字`;
+
+  if (!parsedResult) {
+    alert(`文字辨識失敗：\n${lastError}`);
+    return;
+  }
+
+  applyParsedEventsToVerifyPanel(parsedResult, usedModel);
 }
 
 function switchAiResultTab(tab) {
@@ -1693,7 +1787,7 @@ function renderAiVerifyCards() {
 
   const { closed, open } = APP_STATE.pendingAiEvents;
   if (closed.length === 0 && open.length === 0) {
-    box.innerHTML = `<p class="text-xs text-slate-500">未在圖片中偵測到任何通報事件文字。</p>`;
+    box.innerHTML = `<p class="text-xs text-slate-500">未偵測到任何通報事件文字。</p>`;
     return;
   }
 
@@ -2156,9 +2250,9 @@ function buildDocxDocument(logData) {
   } = window.docx;
 
   const SZ_BODY  = 20;  // 10pt
-  const SZ_CHK   = 22;  // 11pt（接班例行檢核加大且全粗體）
+  const SZ_CHK   = 22;  // 11pt
   const SZ_HEAD  = 23;  // 11.5pt
-  const SZ_BOX   = 26;  // 13pt（放大勾選方塊 ■ / □）
+  const SZ_BOX   = 26;  // 13pt
   const SZ_TITLE = 28;  // 14pt
 
   const thickBorder = { style: BorderStyle.SINGLE, size: 18, color: "000000" };
@@ -2178,7 +2272,6 @@ function buildDocxDocument(logData) {
     })]
   });
 
-  // 1. 接班例行檢核
   const checklistParas = (logData.checklist || []).map(item => {
     const boxRun = new TextRun({
       text: item.checked ? "■" : "□",
@@ -2206,7 +2299,6 @@ function buildDocxDocument(logData) {
     return new Paragraph({ spacing: { before: 6, after: 6, line: 205 }, children });
   });
 
-  // 2. 鑰匙點交表格（說明與備註合併於鑰匙表最下方同一框內，並明確指定四邊框線）
   const keyRows = [];
   const keys = logData.keys || [];
   for (let i = 0; i < keys.length; i += 4) {
@@ -2264,7 +2356,6 @@ function buildDocxDocument(logData) {
 
   const handoverParas = parseRichHtmlToDocxParagraphs(logData.handoverHtml, SZ_BODY);
 
-  // 3. 當班巡檢紀錄
   const defaultSlots = logData.shift === "日班"
     ? ["0830~1230", "1230~1630", "1630~2030"]
     : ["2030~0030", "0030~0430", "0430~0830"];
@@ -2385,7 +2476,6 @@ function buildDocxDocument(logData) {
     })
   ];
 
-  // ================= [第 1 面：正面外框主表] =================
   const page1OuterTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     borders: { top: thickBorder, bottom: thickBorder, left: thickBorder, right: thickBorder },
@@ -2449,7 +2539,6 @@ function buildDocxDocument(logData) {
     ]
   });
 
-  // ================= [第 2 面：背面內容建構] =================
   const civilLines = (logData.supervisorReport?.civil || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
   const powerLines = (logData.supervisorReport?.power || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
 
@@ -2558,7 +2647,6 @@ function buildDocxDocument(logData) {
     ]
   });
 
-  // ================= [第 3、4 面：現場處理照片紀錄（放大照片至 265pt 並緊縮雙圖中間縫隙）] =================
   const docChildren = [
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -2963,15 +3051,14 @@ async function handleRosterFileUpload(event) {
       `3. 日期轉換：date 必須轉換為西元年 YYYY-MM-DD 格式（例如 115年11月1日 轉為 2026-11-01；跨月的 10月29日 轉為 2026-10-29）。\n` +
       `4. 忽略統計表：請完全忽略文件最下方的「姓名 / 值班時數」統計表格，只解析上方月曆的每日排班。`;
 
-    const resObj = await callGeminiMultimodalJson(
-      apiKey,
-      promptText,
-      base64Data,
-      mimeType,
-      (mName) => {
-        document.getElementById("loader-text").innerText = `正在使用 ${mName} 解析班表內容...`;
-      }
-    );
+    const partsPayload = [
+      { text: promptText },
+      { inline_data: { mime_type: mimeType, data: base64Data } }
+    ];
+
+    const resObj = await callGeminiJsonModel(apiKey, partsPayload, (mName) => {
+      document.getElementById("loader-text").innerText = `正在使用 ${mName} 解析班表內容...`;
+    });
 
     const entries = Array.isArray(resObj.parsed?.entries) ? resObj.parsed.entries : [];
     if (entries.length === 0) {
@@ -3047,7 +3134,7 @@ async function handleRosterFileUpload(event) {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制（支援管理員編輯所有人員的科別/單位資料） ===
+// === [模組 11] 管理員後台控制 ===
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
