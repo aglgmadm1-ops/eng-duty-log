@@ -27,11 +27,12 @@ let APP_STATE = {
   currentLogData: null,
   pendingAiEvents: null,
   sharedGeminiApiKey: FALLBACK_SHARED_GEMINI_KEY,
-  allowHistoryEdit: true, // 測試階段預設開啟；管理員可於後台切換
+  allowHistoryEdit: true,
+  autoAuditNotify: true,
   reportUnits: [...CONFIG.DEFAULT_REPORT_UNITS],
   calendarYear: new Date().getFullYear(),
   calendarMonth: new Date().getMonth(),
-  historyLayoutMode: "calendar", // 'calendar' | 'list'
+  historyLayoutMode: "calendar",
   selectedBatchIds: new Set(),
   currentMonthExistingIds: [],
   currentMonthRosterMap: {},
@@ -40,10 +41,11 @@ let APP_STATE = {
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
 const SESSION_KEY_2FA_TRUST = "tya_duty_2fa_trust_v1";
+const STORAGE_KEY_DEVICE_ID = "tya_duty_device_fp_v1";
 const LOCAL_OVERRIDE_GEMINI_KEY = "tya_duty_local_gemini_key_v1";
 
 // ============================================================================
-// === [模組 3] 工具函式、UI 輔助與操作稽核寫入 ===
+// === [模組 3] 工具函式、來源裝置指紋、操作稽核寫入與信件一鍵解鎖處理 ===
 // ============================================================================
 function showLoader(text = "系統處理中，請稍候...") {
   document.getElementById("loader-text").innerText = text;
@@ -109,8 +111,21 @@ function getNextCircleNumber(keysArray) {
   return CONFIG.CIRCLE_NUMBERS[nextIdx];
 }
 
-// 寫入操作稽核紀錄（非阻塞寫入，不中斷主要作業流程）
-async function writeAuditLog(category, actionLabel, targetId, detailText) {
+// 取得來源裝置與瀏覽器摘要指紋（供稽核分析與連錯 3 次來源封鎖使用）
+function getSourceFingerprint() {
+  let devId = localStorage.getItem(STORAGE_KEY_DEVICE_ID);
+  if (!devId) {
+    devId = "DEV_" + Math.random().toString(36).slice(2, 10).toUpperCase();
+    localStorage.setItem(STORAGE_KEY_DEVICE_ID, devId);
+  }
+  const platform = navigator.platform || "UnknownOS";
+  const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? "Mobile" : "Desktop";
+  const scr = `${window.screen?.width || 0}x${window.screen?.height || 0}`;
+  return `${devId}|${isMobile}|${platform}|${scr}`;
+}
+
+// 寫入操作稽核紀錄（含結果狀態、來源指紋與變更摘要，供每 5 分鐘 AI 分析）
+async function writeAuditLog(category, actionLabel, targetId, detailText, extraMeta = {}) {
   try {
     const u = APP_STATE.currentUser;
     const p = APP_STATE.userProfile;
@@ -128,6 +143,8 @@ async function writeAuditLog(category, actionLabel, targetId, detailText) {
       actionLabel: actionLabel,
       targetId: targetId || "",
       detailText: detailText || "",
+      resultStatus: extraMeta.resultStatus || "SUCCESS",
+      sourceFingerprint: getSourceFingerprint(),
       logDate: datePart,
       timestampStr: now.toLocaleString("zh-TW"),
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -191,7 +208,34 @@ function fileToBase64Raw(file) {
   });
 }
 
-window.addEventListener("DOMContentLoaded", () => {
+// 處理通知信內「一鍵解除鎖定」連結（?unlockToken=...）
+async function checkAndConsumeUnlockTokenFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const token = (params.get("unlockToken") || "").trim();
+  if (!token) return;
+
+  // 清除網址列參數避免重複觸發
+  const cleanUrl = window.location.origin + window.location.pathname + window.location.hash;
+  window.history.replaceState({}, document.title, cleanUrl);
+
+  showLoader("正在驗證一鍵自救解鎖連結...");
+  try {
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({ action: "unlock_by_token", token: token })
+    });
+    const data = await res.json();
+    hideLoader();
+    alert(data.message || (data.success ? "已成功解除鎖定！" : "解鎖失敗"));
+  } catch (err) {
+    hideLoader();
+    alert("解鎖請求發生錯誤：" + err.message);
+  }
+}
+
+window.addEventListener("DOMContentLoaded", async () => {
+  await checkAndConsumeUnlockTokenFromUrl();
+
   const savedEmail = localStorage.getItem(STORAGE_KEY_SAVED_EMAIL);
   if (savedEmail) {
     document.getElementById("login-email").value = savedEmail;
@@ -264,7 +308,7 @@ function clearSavedLoginEmail() {
 }
 
 // ============================================================================
-// === [模組 4] 身分驗證、註冊網域規則與 2FA 雙因子驗證 ===
+// === [模組 4] 身分驗證、連錯 3 次封鎖 5 分鐘與 2FA 雙因子驗證 ===
 // ============================================================================
 function toggleAuthMode(mode) {
   const isLogin = mode === "login";
@@ -377,11 +421,67 @@ async function handleRegister(e) {
   }
 }
 
+async function checkLockoutBeforeAuth(email, sourceFingerprint) {
+  try {
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "check_lockout",
+        email: email,
+        sourceFingerprint: sourceFingerprint
+      })
+    });
+    const data = await res.json();
+    if (data && data.locked) {
+      return data.message || "帳號或來源因連續錯誤達 3 次已封鎖 5 分鐘。";
+    }
+  } catch (_) {}
+  return "";
+}
+
+async function reportAuthFailure(email, sourceFingerprint, failType) {
+  try {
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "record_auth_failure",
+        email: email,
+        sourceFingerprint: sourceFingerprint,
+        failType: failType
+      })
+    });
+    const data = await res.json();
+    return data?.message || `${failType}，請重新輸入。`;
+  } catch (_) {
+    return `${failType}，請重新輸入。`;
+  }
+}
+
+async function clearAuthLockoutOnSuccess(email, sourceFingerprint) {
+  try {
+    await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "clear_auth_lockout",
+        email: email,
+        sourceFingerprint: sourceFingerprint
+      })
+    });
+  } catch (_) {}
+}
+
 async function handleLogin(e) {
   e.preventDefault();
+  const consentChecked = !!document.getElementById("chk-privacy-consent")?.checked;
+  if (!consentChecked) {
+    alert("請先勾選「資安稽核與系統使用聲明」後再登入！");
+    return;
+  }
+
   const email = document.getElementById("login-email").value.trim().toLowerCase();
   const password = document.getElementById("login-password").value;
   const rememberEmail = document.getElementById("chk-remember-email").checked;
+  const sourceFingerprint = getSourceFingerprint();
 
   if (rememberEmail) {
     localStorage.setItem(STORAGE_KEY_SAVED_EMAIL, email);
@@ -391,8 +491,15 @@ async function handleLogin(e) {
     document.getElementById("btn-clear-saved-email").classList.add("hidden");
   }
 
-  showLoader("驗證帳號密碼與審核狀態...");
+  showLoader("檢查鎖定狀態與驗證帳號密碼...");
   try {
+    const lockMsg = await checkLockoutBeforeAuth(email, sourceFingerprint);
+    if (lockMsg) {
+      hideLoader();
+      alert(lockMsg);
+      return;
+    }
+
     const cred = await auth.signInWithEmailAndPassword(email, password);
     const userDoc = await db.collection("users").doc(cred.user.uid).get();
 
@@ -420,6 +527,7 @@ async function handleLogin(e) {
         const trust = JSON.parse(trustRaw);
         const twelveHoursMs = 12 * 60 * 60 * 1000;
         if (trust.email === email && (Date.now() - trust.verifiedAt) < twelveHoursMs) {
+          await clearAuthLockoutOnSuccess(email, sourceFingerprint);
           APP_STATE.is2FAVerified = true;
           hideLoader();
           document.getElementById("view-auth").classList.add("hidden");
@@ -437,8 +545,9 @@ async function handleLogin(e) {
     document.getElementById("otp-target-email").innerText = email;
     document.getElementById("view-2fa").classList.remove("hidden");
   } catch (err) {
+    const failMsg = await reportAuthFailure(email, sourceFingerprint, "密碼錯誤");
     hideLoader();
-    alert("登入失敗：" + err.message);
+    alert("登入失敗：" + failMsg);
   }
 }
 
@@ -469,14 +578,18 @@ async function resendOTP() {
 async function handleVerifyOTP(e) {
   e.preventDefault();
   const code = document.getElementById("otp-input").value.trim();
+  const email = APP_STATE.currentUser.email;
+  const sourceFingerprint = getSourceFingerprint();
+
   showLoader("正在核對動態驗證碼...");
   try {
     const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
       method: "POST",
       body: JSON.stringify({
         action: "verify_otp",
-        email: APP_STATE.currentUser.email,
-        otp: code
+        email: email,
+        otp: code,
+        sourceFingerprint: sourceFingerprint
       })
     });
     const data = await res.json();
@@ -489,7 +602,7 @@ async function handleVerifyOTP(e) {
 
     APP_STATE.is2FAVerified = true;
     sessionStorage.setItem(SESSION_KEY_2FA_TRUST, JSON.stringify({
-      email: APP_STATE.currentUser.email,
+      email: email,
       verifiedAt: Date.now()
     }));
 
@@ -541,7 +654,7 @@ async function initAuthenticatedWorkspace(isRestoredSession = false) {
   initAiPasteListener();
 
   if (!isRestoredSession) {
-    await writeAuditLog("AUTH", "登入驗證通過", p.uid, `${p.dept} ${p.name} 完成 2FA 登入`);
+    await writeAuditLog("AUTH", "登入驗證通過", p.uid, `${p.dept} ${p.name} 完成 2FA 登入並同意稽核聲明`);
   }
 
   const today = getTodayStr();
@@ -644,6 +757,7 @@ async function loadGlobalSettings() {
         APP_STATE.sharedGeminiApiKey = data.geminiApiKey.trim();
       }
       APP_STATE.allowHistoryEdit = data.allowHistoryEdit !== false;
+      APP_STATE.autoAuditNotify = data.autoAuditNotify !== false;
     }
   } catch (e) {
     console.warn("讀取全域設定失敗，使用預設值:", e);
@@ -758,7 +872,6 @@ function canUserEditThisLog(logData) {
   if (!logData) return false;
   if (APP_STATE.userProfile?.role === "admin") return true;
 
-  // 若管理員已關閉「測試階段開放修改歷史日誌」
   if (!APP_STATE.allowHistoryEdit) {
     const today = getTodayStr();
     const isPastDate = logData.date && logData.date < today;
@@ -902,6 +1015,7 @@ async function loadShiftLog(dateStr, shiftType, requestEdit) {
         finalEdit = true;
       } else {
         finalEdit = false;
+        await writeAuditLog("LOG", "嘗試修改受保護歷史日誌遭攔截", docId, "測試模式已關閉，一般人員僅能唯讀檢視", { resultStatus: "DENIED" });
         hideLoader();
         alert("此班別為歷史或已封存班別，目前系統已關閉歷史修改（測試模式關閉），僅提供唯讀檢視與匯出；如需修改請聯繫系統管理員。");
       }
@@ -1047,7 +1161,7 @@ function renderLogEditorUI(enableEdit) {
     saveOptBar.classList.remove("hidden");
     saveOptBar.classList.add("flex");
     document.getElementById("btn-save-log").classList.remove("hidden");
-    document.getElementById("chk-update-staff-name").checked = false; // 預設不覆蓋，避免測試或調班誤改
+    document.getElementById("chk-update-staff-name").checked = false;
     document.getElementById("chk-lock-shift-log").checked = !!data.isLocked;
     document.querySelectorAll(".edit-only-btn").forEach(el => el.classList.remove("hidden"));
     updateAiKeyBadgeStatus();
@@ -1662,7 +1776,7 @@ async function getAvailableGeminiModels(apiKey) {
       if (sorted.length > 0) return sorted;
     }
   } catch (e) {
-    console.warn("動態獲取模型清單失敗（可能受內網防火牆限制），使用備用清單:", e);
+    console.warn("動態獲取模型清單失敗，使用備用清單:", e);
   }
   return ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
 }
@@ -3365,7 +3479,7 @@ async function handleRosterFileUpload(event) {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制（含手動改當班值班人與歷史修改開關） ===
+// === [模組 11] 管理員後台控制 ===
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
@@ -3377,6 +3491,10 @@ async function loadAdminDashboard() {
     const historyEditEnabled = sysSnap.exists ? (sysSnap.data().allowHistoryEdit !== false) : true;
     APP_STATE.allowHistoryEdit = historyEditEnabled;
     document.getElementById("toggle-allow-history-edit").checked = historyEditEnabled;
+
+    const auditNotifyEnabled = sysSnap.exists ? (sysSnap.data().autoAuditNotify !== false) : true;
+    APP_STATE.autoAuditNotify = auditNotifyEnabled;
+    document.getElementById("toggle-auto-audit-notify").checked = auditNotifyEnabled;
 
     if (sysSnap.exists && Array.isArray(sysSnap.data().reportUnits) && sysSnap.data().reportUnits.length > 0) {
       APP_STATE.reportUnits = sysSnap.data().reportUnits;
@@ -3453,6 +3571,36 @@ async function loadAdminDashboard() {
     hideLoader();
     alert("載入管理後台失敗：" + err.message);
   }
+}
+
+async function adminManualUnlockAccount() {
+  const email = (document.getElementById("admin-unlock-email")?.value || "").trim().toLowerCase();
+  if (!email) {
+    alert("請輸入要解除鎖定的帳號 Email！");
+    return;
+  }
+  showLoader("正在解除帳號鎖定...");
+  try {
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({ action: "clear_auth_lockout", email: email })
+    });
+    const data = await res.json();
+    await writeAuditLog("EXPORT_ADMIN", "管理員手動解除帳號鎖定", email, "由管理員於後台解除連錯 3 次封鎖");
+    hideLoader();
+    alert(data.message || `已解除 ${email} 的鎖定狀態！`);
+    document.getElementById("admin-unlock-email").value = "";
+  } catch (err) {
+    hideLoader();
+    alert("解除鎖定失敗：" + err.message);
+  }
+}
+
+async function updateAutoAuditNotifySetting() {
+  const checked = document.getElementById("toggle-auto-audit-notify").checked;
+  await db.collection("settings").doc("global").set({ autoAuditNotify: checked }, { merge: true });
+  APP_STATE.autoAuditNotify = checked;
+  await writeAuditLog("EXPORT_ADMIN", "切換 AI 每 5 分鐘自動稽核通報", "settings/global", `AI 自動稽核通報：${checked ? "開啟" : "關閉"}`);
 }
 
 async function loadAdminRosterStaffPreview() {
@@ -3698,8 +3846,7 @@ async function loadAuditLogs() {
 
   showLoader("查詢操作稽核紀錄...");
   try {
-    let query = db.collection("audit_logs").orderBy("createdAt", "desc").limit(500);
-    const snap = await query.get();
+    const snap = await db.collection("audit_logs").orderBy("createdAt", "desc").limit(500).get();
 
     const rows = [];
     snap.forEach(doc => {
@@ -3710,7 +3857,7 @@ async function loadAuditLogs() {
       if (category !== "ALL" && item.category !== category) return;
 
       if (keyword) {
-        const hay = `${item.operatorName || ""} ${item.operatorEmail || ""} ${item.targetId || ""} ${item.actionLabel || ""} ${item.detailText || ""}`.toLowerCase();
+        const hay = `${item.operatorName || ""} ${item.operatorEmail || ""} ${item.targetId || ""} ${item.actionLabel || ""} ${item.detailText || ""} ${item.sourceFingerprint || ""}`.toLowerCase();
         if (!hay.includes(keyword)) return;
       }
 
@@ -3748,15 +3895,20 @@ function renderAuditLogsTable(rows) {
   }
 
   rows.forEach(r => {
+    const statusBadge = r.resultStatus && r.resultStatus !== "SUCCESS"
+      ? ` <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">${escapeHtml(r.resultStatus)}</span>`
+      : "";
+    const fpText = r.sourceFingerprint ? `<br><span class="font-mono text-[11px] text-slate-400">來源：${escapeHtml(r.sourceFingerprint)}</span>` : "";
+
     const tr = document.createElement("tr");
     tr.className = "hover:bg-slate-50";
     tr.innerHTML = `
       <td class="p-3 font-mono text-xs whitespace-nowrap">${escapeHtml(r.timestampStr || r.logDate || "")}</td>
       <td class="p-3 font-bold whitespace-nowrap">${escapeHtml(r.operatorName || "")}<br><span class="font-mono text-[11px] font-normal text-slate-500">${escapeHtml(r.operatorEmail || "")}</span></td>
       <td class="p-3 whitespace-nowrap">${escapeHtml(r.operatorDept || "")}</td>
-      <td class="p-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-800">${escapeHtml(getCategoryLabel(r.category))}</span></td>
+      <td class="p-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-800">${escapeHtml(getCategoryLabel(r.category))}</span>${statusBadge}</td>
       <td class="p-3 font-semibold">${escapeHtml(r.actionLabel || "")}<br><span class="font-mono text-xs text-sky-700">${escapeHtml(r.targetId || "")}</span></td>
-      <td class="p-3 text-slate-700">${escapeHtml(r.detailText || "")}</td>
+      <td class="p-3 text-slate-700">${escapeHtml(r.detailText || "")}${fpText}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -3770,7 +3922,7 @@ function exportAuditLogsCsv() {
   }
 
   const csvEscape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const headers = ["操作時間", "操作人員", "電子信箱", "科別/單位", "角色", "操作類別", "操作動作", "目標對象", "詳細摘要"];
+  const headers = ["操作時間", "操作人員", "電子信箱", "科別/單位", "角色", "操作類別", "狀態", "操作動作", "目標對象", "詳細摘要", "來源特徵"];
   const lines = [headers.map(csvEscape).join(",")];
 
   rows.forEach(r => {
@@ -3781,9 +3933,11 @@ function exportAuditLogsCsv() {
       r.operatorDept || "",
       r.operatorRole || "",
       getCategoryLabel(r.category),
+      r.resultStatus || "SUCCESS",
       r.actionLabel || "",
       r.targetId || "",
-      r.detailText || ""
+      r.detailText || "",
+      r.sourceFingerprint || ""
     ].map(csvEscape).join(","));
   });
 
@@ -3833,7 +3987,7 @@ async function exportAuditLogsWord() {
           makeCell(r.operatorDept || ""),
           makeCell(getCategoryLabel(r.category)),
           makeCell(`${r.actionLabel || ""} (${r.targetId || ""})`),
-          makeCell(r.detailText || "")
+          makeCell(`${r.detailText || ""}${r.sourceFingerprint ? ` [${r.sourceFingerprint}]` : ""}`)
         ]
       }))
     ];
