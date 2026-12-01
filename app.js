@@ -27,11 +27,15 @@ let APP_STATE = {
   currentLogData: null,
   pendingAiEvents: null,
   sharedGeminiApiKey: FALLBACK_SHARED_GEMINI_KEY,
+  allowHistoryEdit: true, // 測試階段預設開啟；管理員可於後台切換
   reportUnits: [...CONFIG.DEFAULT_REPORT_UNITS],
   calendarYear: new Date().getFullYear(),
   calendarMonth: new Date().getMonth(),
+  historyLayoutMode: "calendar", // 'calendar' | 'list'
   selectedBatchIds: new Set(),
-  currentMonthExistingIds: []
+  currentMonthExistingIds: [],
+  currentMonthRosterMap: {},
+  auditLogsCache: []
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -39,7 +43,7 @@ const SESSION_KEY_2FA_TRUST = "tya_duty_2fa_trust_v1";
 const LOCAL_OVERRIDE_GEMINI_KEY = "tya_duty_local_gemini_key_v1";
 
 // ============================================================================
-// === [模組 3] 工具函式與 UI 輔助 ===
+// === [模組 3] 工具函式、UI 輔助與操作稽核寫入 ===
 // ============================================================================
 function showLoader(text = "系統處理中，請稍候...") {
   document.getElementById("loader-text").innerText = text;
@@ -54,6 +58,15 @@ function hideLoader() {
 
 function getTodayStr() {
   const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getDaysAgoStr(daysAgo) {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
@@ -94,6 +107,34 @@ function getNextCircleNumber(keysArray) {
   });
   const nextIdx = Math.min(maxIndex + 1, CONFIG.CIRCLE_NUMBERS.length - 1);
   return CONFIG.CIRCLE_NUMBERS[nextIdx];
+}
+
+// 寫入操作稽核紀錄（非阻塞寫入，不中斷主要作業流程）
+async function writeAuditLog(category, actionLabel, targetId, detailText) {
+  try {
+    const u = APP_STATE.currentUser;
+    const p = APP_STATE.userProfile;
+    if (!u || !p) return;
+
+    const now = new Date();
+    const datePart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    await db.collection("audit_logs").add({
+      operatorUid: u.uid,
+      operatorName: p.name || "",
+      operatorEmail: p.email || u.email || "",
+      operatorDept: p.dept || "",
+      operatorRole: p.role || "",
+      category: category,
+      actionLabel: actionLabel,
+      targetId: targetId || "",
+      detailText: detailText || "",
+      logDate: datePart,
+      timestampStr: now.toLocaleString("zh-TW"),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  } catch (err) {
+    console.warn("稽核紀錄寫入略過:", err);
+  }
 }
 
 async function compressImageToDataUrl(file, maxWidth = 800, quality = 0.78) {
@@ -192,7 +233,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
       document.getElementById("view-auth").classList.add("hidden");
       document.getElementById("view-2fa").classList.add("hidden");
-      await initAuthenticatedWorkspace();
+      await initAuthenticatedWorkspace(true);
       hideLoader();
     } catch (err) {
       console.error("自動恢復登入失敗:", err);
@@ -382,7 +423,7 @@ async function handleLogin(e) {
           APP_STATE.is2FAVerified = true;
           hideLoader();
           document.getElementById("view-auth").classList.add("hidden");
-          await initAuthenticatedWorkspace();
+          await initAuthenticatedWorkspace(true);
           return;
         }
       } catch (_) {}
@@ -453,7 +494,7 @@ async function handleVerifyOTP(e) {
     }));
 
     document.getElementById("view-2fa").classList.add("hidden");
-    await initAuthenticatedWorkspace();
+    await initAuthenticatedWorkspace(false);
   } catch (err) {
     hideLoader();
     alert("驗證過程發生錯誤：" + err.message);
@@ -461,6 +502,7 @@ async function handleVerifyOTP(e) {
 }
 
 async function handleLogout() {
+  await writeAuditLog("AUTH", "系統登出", APP_STATE.currentUser?.uid || "", "使用者主動登出系統");
   sessionStorage.removeItem(SESSION_KEY_2FA_TRUST);
   await auth.signOut();
   location.reload();
@@ -473,10 +515,20 @@ function updateNavUserBadge() {
   const p = APP_STATE.userProfile;
   if (!p) return;
   const roleLabel = p.role === "admin" ? "管理員" : (p.role === "supervisor" ? "監造單位" : "值班人員");
-  document.getElementById("nav-user-badge").innerText = `${p.dept}｜${p.name} (${roleLabel})`;
+  const fullBadge = `${p.dept}｜${p.name} (${roleLabel})`;
+  const mobileBadge = `${p.name} (${roleLabel})`;
+
+  const deskEl = document.getElementById("nav-user-badge");
+  if (deskEl) deskEl.innerText = fullBadge;
+
+  const mobEl = document.getElementById("nav-user-badge-mobile");
+  if (mobEl) {
+    mobEl.innerText = mobileBadge;
+    mobEl.classList.remove("hidden");
+  }
 }
 
-async function initAuthenticatedWorkspace() {
+async function initAuthenticatedWorkspace(isRestoredSession = false) {
   const p = APP_STATE.userProfile;
   const navPanel = document.getElementById("nav-user-panel");
   navPanel.classList.remove("hidden");
@@ -488,9 +540,14 @@ async function initAuthenticatedWorkspace() {
   renderCircleNumberToolbar();
   initAiPasteListener();
 
+  if (!isRestoredSession) {
+    await writeAuditLog("AUTH", "登入驗證通過", p.uid, `${p.dept} ${p.name} 完成 2FA 登入`);
+  }
+
   const today = getTodayStr();
   document.getElementById("select-shift-date").value = today;
   document.getElementById("sup-date").value = today;
+  document.getElementById("admin-roster-date").value = today;
   APP_STATE.currentDate = today;
 
   if (p.role === "supervisor") {
@@ -500,6 +557,7 @@ async function initAuthenticatedWorkspace() {
   } else {
     if (p.role === "admin") {
       document.getElementById("btn-nav-admin").classList.remove("hidden");
+      document.getElementById("btn-nav-audit").classList.remove("hidden");
     }
     switchMainTab("log");
     await viewCurrentReadonly();
@@ -541,6 +599,7 @@ async function handleUpdateOwnProfile(e) {
 
   showLoader("正在更新個人資料...");
   try {
+    const oldName = APP_STATE.userProfile.name;
     await db.collection("users").doc(APP_STATE.currentUser.uid).update({
       name: newName
     });
@@ -550,6 +609,13 @@ async function handleUpdateOwnProfile(e) {
     if (newPwd) {
       await APP_STATE.currentUser.updatePassword(newPwd);
     }
+
+    await writeAuditLog(
+      "AUTH",
+      "修改個人資料",
+      APP_STATE.currentUser.uid,
+      `姓名由「${oldName}」改為「${newName}」${newPwd ? "，並已變更登入密碼" : ""}`
+    );
 
     document.getElementById("prof-new-pwd").value = "";
     document.getElementById("prof-confirm-pwd").value = "";
@@ -577,6 +643,7 @@ async function loadGlobalSettings() {
       if (data.geminiApiKey && data.geminiApiKey.trim()) {
         APP_STATE.sharedGeminiApiKey = data.geminiApiKey.trim();
       }
+      APP_STATE.allowHistoryEdit = data.allowHistoryEdit !== false;
     }
   } catch (e) {
     console.warn("讀取全域設定失敗，使用預設值:", e);
@@ -638,13 +705,23 @@ function insertCircleSymbolToTarget(sym) {
 }
 
 function switchMainTab(tabName) {
-  const sections = ["shift-selector-bar", "view-log-editor", "view-supervisor", "view-history", "view-profile", "view-admin"];
+  const sections = ["shift-selector-bar", "view-log-editor", "view-supervisor", "view-history", "view-profile", "view-admin", "view-audit"];
   sections.forEach(id => document.getElementById(id).classList.add("hidden"));
 
   document.querySelectorAll(".nav-tab-btn").forEach(btn => {
     btn.classList.remove("bg-sky-600");
     btn.classList.add("bg-slate-700");
   });
+  const adminBtn = document.getElementById("btn-nav-admin");
+  if (adminBtn && !adminBtn.classList.contains("hidden")) {
+    adminBtn.classList.remove("bg-sky-600");
+    adminBtn.classList.add("bg-amber-600");
+  }
+  const auditBtn = document.getElementById("btn-nav-audit");
+  if (auditBtn && !auditBtn.classList.contains("hidden")) {
+    auditBtn.classList.remove("bg-sky-600");
+    auditBtn.classList.add("bg-purple-700");
+  }
 
   if (tabName === "log") {
     document.getElementById("shift-selector-bar").classList.remove("hidden");
@@ -663,14 +740,36 @@ function switchMainTab(tabName) {
     document.getElementById("btn-nav-profile").classList.replace("bg-slate-700", "bg-sky-600");
     loadOwnProfileForm();
   } else if (tabName === "admin") {
+    if (APP_STATE.userProfile?.role !== "admin") return;
     document.getElementById("view-admin").classList.remove("hidden");
     loadAdminDashboard();
+  } else if (tabName === "audit") {
+    if (APP_STATE.userProfile?.role !== "admin") return;
+    document.getElementById("view-audit").classList.remove("hidden");
+    initAuditFiltersIfEmpty();
+    loadAuditLogs();
   }
 }
 
 // ============================================================================
-// === [模組 6] 值班日誌資料載入、前班自動繼承與精準 Word 頁數估算 ===
+// === [模組 6] 值班日誌資料載入、歷史封存防誤改與精準 Word 頁數估算 ===
 // ============================================================================
+function canUserEditThisLog(logData) {
+  if (!logData) return false;
+  if (APP_STATE.userProfile?.role === "admin") return true;
+
+  // 若管理員已關閉「測試階段開放修改歷史日誌」
+  if (!APP_STATE.allowHistoryEdit) {
+    const today = getTodayStr();
+    const isPastDate = logData.date && logData.date < today;
+    const isLocked = !!logData.isLocked;
+    if (isPastDate || isLocked) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function updateWordPageEstimate() {
   const badge = document.getElementById("word-page-estimate");
   if (!badge || !APP_STATE.currentLogData) return;
@@ -749,11 +848,10 @@ async function enterEditShiftMode() {
     alert("請先選擇「值班日期」與「值班班別」！例如：日班 或 夜班。");
     return;
   }
-  APP_STATE.isEditMode = true;
   await loadShiftLog(dateVal, shiftVal, true);
 }
 
-async function loadShiftLog(dateStr, shiftType, enableEdit) {
+async function loadShiftLog(dateStr, shiftType, requestEdit) {
   APP_STATE.currentDate = dateStr;
   APP_STATE.currentShift = shiftType;
   APP_STATE.isChecklistEditing = false;
@@ -764,6 +862,7 @@ async function loadShiftLog(dateStr, shiftType, enableEdit) {
   try {
     const docSnap = await db.collection("duty_logs").doc(docId).get();
     const supSnap = await db.collection("supervisor_reports").doc(docId).get();
+    const rosterSnap = await db.collection("duty_rosters").doc(docId).get();
 
     if (docSnap.exists) {
       APP_STATE.currentLogData = docSnap.data();
@@ -777,8 +876,14 @@ async function loadShiftLog(dateStr, shiftType, enableEdit) {
       if (!Array.isArray(APP_STATE.currentLogData.eventPhotos)) {
         APP_STATE.currentLogData.eventPhotos = [];
       }
+      if (!APP_STATE.currentLogData.dutyStaffName && rosterSnap.exists && rosterSnap.data().staffName) {
+        APP_STATE.currentLogData.dutyStaffName = rosterSnap.data().staffName;
+      }
     } else {
       APP_STATE.currentLogData = await buildNewLogFromPrevious(dateStr, shiftType);
+      if (rosterSnap.exists && rosterSnap.data().staffName) {
+        APP_STATE.currentLogData.dutyStaffName = rosterSnap.data().staffName;
+      }
     }
 
     if (supSnap.exists) {
@@ -791,7 +896,19 @@ async function loadShiftLog(dateStr, shiftType, enableEdit) {
       };
     }
 
-    renderLogEditorUI(enableEdit);
+    let finalEdit = false;
+    if (requestEdit) {
+      if (canUserEditThisLog(APP_STATE.currentLogData)) {
+        finalEdit = true;
+      } else {
+        finalEdit = false;
+        hideLoader();
+        alert("此班別為歷史或已封存班別，目前系統已關閉歷史修改（測試模式關閉），僅提供唯讀檢視與匯出；如需修改請聯繫系統管理員。");
+      }
+    }
+
+    APP_STATE.isEditMode = finalEdit;
+    renderLogEditorUI(finalEdit);
     hideLoader();
   } catch (err) {
     hideLoader();
@@ -864,6 +981,8 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
   return {
     date: dateStr,
     shift: shiftType,
+    dutyStaffName: "",
+    isLocked: false,
     checklist: inheritedChecklist,
     keys: inheritedKeys,
     keyRemark: inheritedKeyRemark,
@@ -914,16 +1033,31 @@ function renderLogEditorUI(enableEdit) {
   document.getElementById("log-document-title").innerText =
     `桃園國際機場公司工程處值班日誌 (${formatROCDate(data.date)} ${data.shift})`;
 
+  const staffText = data.dutyStaffName ? `本班值班人員：${data.dutyStaffName}` : "本班值班人員：未指定";
+  const lockText = data.isLocked ? "｜狀態：已封存鎖定" : "｜狀態：未封存";
+  const testModeText = APP_STATE.allowHistoryEdit ? "（測試模式：開放歷史修改）" : "（正式保護模式）";
+  document.getElementById("log-staff-lock-meta").innerText = `${staffText} ${lockText} ${testModeText}`;
+
   const modeBadge = document.getElementById("mode-indicator");
+  const saveOptBar = document.getElementById("save-options-bar");
+
   if (enableEdit) {
     modeBadge.className = "px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800";
     modeBadge.innerText = `編輯模式：${formatROCDate(data.date)} ${data.shift}`;
+    saveOptBar.classList.remove("hidden");
+    saveOptBar.classList.add("flex");
     document.getElementById("btn-save-log").classList.remove("hidden");
+    document.getElementById("chk-update-staff-name").checked = false; // 預設不覆蓋，避免測試或調班誤改
+    document.getElementById("chk-lock-shift-log").checked = !!data.isLocked;
     document.querySelectorAll(".edit-only-btn").forEach(el => el.classList.remove("hidden"));
     updateAiKeyBadgeStatus();
   } else {
     modeBadge.className = "px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800";
-    modeBadge.innerText = "唯讀瀏覽模式（請按「進入填報」以修改內容）";
+    modeBadge.innerText = data.isLocked
+      ? "唯讀瀏覽（本班已封存鎖定）"
+      : "唯讀瀏覽模式（請按「進入填報」以開啟編輯）";
+    saveOptBar.classList.add("hidden");
+    saveOptBar.classList.remove("flex");
     document.getElementById("btn-save-log").classList.add("hidden");
     document.querySelectorAll(".edit-only-btn").forEach(el => el.classList.add("hidden"));
     document.getElementById("chk-edit-panel").classList.add("hidden");
@@ -1446,9 +1580,7 @@ function initAiPasteListener() {
 
   window.addEventListener("paste", (e) => {
     if (!APP_STATE.isEditMode) return;
-    // 若使用者正在文字辨識框內貼上純文字，交由 textarea 原生貼上處理
-    const activeTag = document.activeElement?.id;
-    if (activeTag === "ai-raw-text-input") return;
+    if (document.activeElement?.id === "ai-raw-text-input") return;
 
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -1616,7 +1748,6 @@ function applyParsedEventsToVerifyPanel(parsedResult, usedModel) {
   document.getElementById("ai-verify-panel").classList.remove("hidden");
 }
 
-// 截圖辨識入口
 async function startAiDutyOcrScan() {
   const apiKey = getEffectiveGeminiApiKey();
   if (!apiKey) {
@@ -1684,7 +1815,6 @@ async function startAiDutyOcrScan() {
   applyParsedEventsToVerifyPanel(parsedResult, usedModel);
 }
 
-// 貼上文字辨識入口
 async function startAiTextParseScan() {
   const apiKey = getEffectiveGeminiApiKey();
   if (!apiKey) {
@@ -2031,18 +2161,31 @@ function removeEventPhoto(idx) {
 }
 
 // ============================================================================
-// === [模組 8] 儲存值班日誌與監造回報雙向同步 ===
+// === [模組 8] 儲存值班日誌（可選是否更新值班人＋是否封存鎖定）與監造同步 ===
 // ============================================================================
 async function saveDutyLog() {
   if (!APP_STATE.isEditMode) return;
   const data = APP_STATE.currentLogData;
   const docId = getShiftDocId(data.date, data.shift);
 
+  const shouldUpdateStaff = !!document.getElementById("chk-update-staff-name")?.checked;
+  const shouldLockLog = !!document.getElementById("chk-lock-shift-log")?.checked;
+
   showLoader("正在儲存值班日誌並同步監造回報...");
   try {
     data.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
     data.updatedBy = APP_STATE.userProfile.name;
-    data.dutyStaffName = APP_STATE.userProfile.name;
+    data.isLocked = shouldLockLog;
+
+    if (shouldUpdateStaff) {
+      data.dutyStaffName = APP_STATE.userProfile.name;
+      await db.collection("duty_rosters").doc(docId).set({
+        date: data.date,
+        shift: data.shift,
+        staffName: APP_STATE.userProfile.name,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    }
 
     await db.collection("duty_logs").doc(docId).set(data);
 
@@ -2055,7 +2198,14 @@ async function saveDutyLog() {
       lastEditedAt: data.supervisorReport.lastEditedAt || new Date().toLocaleString("zh-TW")
     }, { merge: true });
 
-    updateWordPageEstimate();
+    await writeAuditLog(
+      "LOG",
+      shouldLockLog ? "儲存並封存值班日誌" : "儲存值班日誌",
+      docId,
+      `更新值班人：${shouldUpdateStaff ? `是(${APP_STATE.userProfile.name})` : `否(維持「${data.dutyStaffName || "未指定"}」)`}；封存鎖定：${shouldLockLog ? "是" : "否"}`
+    );
+
+    renderLogEditorUI(true);
     hideLoader();
     alert("值班日誌已成功儲存！");
   } catch (err) {
@@ -2133,6 +2283,13 @@ async function saveSupervisorReport() {
         "supervisorReport.lastEditedAt": timeLabel
       });
     }
+
+    await writeAuditLog(
+      "SUPERVISOR",
+      "送出監造例行回報",
+      docId,
+      `土木3號字數：${civilText.length}；動力10號字數：${powerText.length}`
+    );
 
     document.getElementById("sup-last-edited").innerText = `最後編修人員：${editorLabel} ｜ 時間：${timeLabel}`;
     hideLoader();
@@ -2249,11 +2406,11 @@ function buildDocxDocument(logData) {
     VerticalAlign, Footer
   } = window.docx;
 
-  const SZ_BODY  = 20;  // 10pt
-  const SZ_CHK   = 22;  // 11pt
-  const SZ_HEAD  = 23;  // 11.5pt
-  const SZ_BOX   = 26;  // 13pt
-  const SZ_TITLE = 28;  // 14pt
+  const SZ_BODY  = 20;
+  const SZ_CHK   = 22;
+  const SZ_HEAD  = 23;
+  const SZ_BOX   = 26;
+  const SZ_TITLE = 28;
 
   const thickBorder = { style: BorderStyle.SINGLE, size: 18, color: "000000" };
   const thinBorder = { style: BorderStyle.SINGLE, size: 6, color: "000000" };
@@ -2792,6 +2949,7 @@ async function exportSingleWord(mode) {
 
     if (mode === "download") {
       saveAs(blob, fileName);
+      await writeAuditLog("EXPORT_ADMIN", "匯出單筆 Word", getShiftDocId(d.date, d.shift), `下載檔案：${fileName}`);
       hideLoader();
     } else if (mode === "email") {
       const base64Data = await blobToBase64(blob);
@@ -2806,8 +2964,9 @@ async function exportSingleWord(mode) {
         })
       });
       const result = await res.json();
-      hideLoader();
       if (result.success) {
+        await writeAuditLog("EXPORT_ADMIN", "寄送 Word 至信箱", getShiftDocId(d.date, d.shift), `寄至：${APP_STATE.currentUser.email}`);
+        hideLoader();
         alert(`已成功將「${fileName}」寄送至您的信箱：${APP_STATE.currentUser.email}`);
       } else {
         throw new Error(result.message || "寄信失敗");
@@ -2829,17 +2988,22 @@ function blobToBase64(blob) {
 }
 
 // ============================================================================
-// === [模組 10] 歷史月曆檢視、班表上傳 AI 辨識與跨月全選 ZIP 批次匯出 ===
+// === [模組 10] 歷史月曆檢視（支援手機直式列表切換）、班表辨識與 ZIP 匯出 ===
 // ============================================================================
+function toggleHistoryLayoutMode() {
+  APP_STATE.historyLayoutMode = APP_STATE.historyLayoutMode === "calendar" ? "list" : "calendar";
+  document.getElementById("history-layout-label").innerText =
+    APP_STATE.historyLayoutMode === "calendar" ? "切換列表檢視" : "切換月曆檢視";
+  renderHistoryCalendarUI();
+}
+
 async function renderHistoryCalendar() {
   const year = APP_STATE.calendarYear;
   const month = APP_STATE.calendarMonth;
   document.getElementById("calendar-month-label").innerText = `${year} 年 ${month + 1} 月`;
 
-  const firstDay = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-
   const startStr = `${year}-${String(month + 1).padStart(2, "0")}-01`;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
   const endStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`;
 
   showLoader("讀取歷史日誌與值班人員班表...");
@@ -2865,7 +3029,7 @@ async function renderHistoryCalendar() {
       const d = doc.data();
       if (d.dutyStaffName) {
         rosterMap[doc.id] = d.dutyStaffName;
-      } else if (d.updatedBy) {
+      } else if (d.updatedBy && !rosterMap[doc.id]) {
         rosterMap[doc.id] = d.updatedBy;
       }
     });
@@ -2875,9 +3039,71 @@ async function renderHistoryCalendar() {
   hideLoader();
 
   APP_STATE.currentMonthExistingIds = Array.from(existingIds);
+  APP_STATE.currentMonthRosterMap = rosterMap;
   document.getElementById("batch-count").innerText = APP_STATE.selectedBatchIds.size;
 
+  renderHistoryCalendarUI();
+}
+
+function renderHistoryCalendarUI() {
+  const year = APP_STATE.calendarYear;
+  const month = APP_STATE.calendarMonth;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDay = new Date(year, month, 1).getDay();
+  const existingIds = new Set(APP_STATE.currentMonthExistingIds || []);
+  const rosterMap = APP_STATE.currentMonthRosterMap || {};
+
   const grid = document.getElementById("calendar-grid");
+  const listView = document.getElementById("history-list-view");
+  const weekdayHeader = document.getElementById("calendar-weekday-header");
+
+  if (APP_STATE.historyLayoutMode === "list") {
+    grid.classList.add("hidden");
+    weekdayHeader.classList.add("hidden");
+    listView.classList.remove("hidden");
+    listView.innerHTML = "";
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const wk = ["日", "一", "二", "三", "四", "五", "六"][new Date(year, month, day).getDay()];
+      const dayId = `${dateStr}_D`;
+      const nightId = `${dateStr}_N`;
+      const hasDay = existingIds.has(dayId);
+      const hasNight = existingIds.has(nightId);
+      const dStaff = rosterMap[dayId] || "未排班";
+      const nStaff = rosterMap[nightId] || "未排班";
+
+      const row = document.createElement("div");
+      row.className = "bg-white border border-slate-200 rounded-lg p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2";
+      row.innerHTML = `
+        <div class="text-xs font-bold text-slate-800">${month + 1}/${day}（${wk}）</div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="inline-flex items-center gap-1.5 text-xs">
+            <input type="checkbox" ${!hasDay ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(dayId) ? "checked" : ""}
+              onchange="toggleBatchId('${dayId}', this.checked)" class="w-4 h-4" />
+            <button type="button" onclick="openHistoryShift('${dateStr}', '日班')"
+              class="px-2.5 py-1 rounded font-medium ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
+              日班：${escapeHtml(dStaff)}
+            </button>
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs">
+            <input type="checkbox" ${!hasNight ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(nightId) ? "checked" : ""}
+              onchange="toggleBatchId('${nightId}', this.checked)" class="w-4 h-4" />
+            <button type="button" onclick="openHistoryShift('${dateStr}', '夜班')"
+              class="px-2.5 py-1 rounded font-medium ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
+              夜班：${escapeHtml(nStaff)}
+            </button>
+          </label>
+        </div>
+      `;
+      listView.appendChild(row);
+    }
+    return;
+  }
+
+  grid.classList.remove("hidden");
+  weekdayHeader.classList.remove("hidden");
+  listView.classList.add("hidden");
   grid.innerHTML = "";
 
   for (let i = 0; i < firstDay; i++) {
@@ -2894,26 +3120,26 @@ async function renderHistoryCalendar() {
     const nightStaff = rosterMap[nightId] ? ` ${escapeHtml(rosterMap[nightId])}` : "";
 
     const cell = document.createElement("div");
-    cell.className = "calendar-cell bg-white rounded-lg border border-slate-200 p-1.5 flex flex-col justify-between";
+    cell.className = "calendar-cell bg-white rounded-lg border border-slate-200 p-1 sm:p-1.5 flex flex-col justify-between min-w-0";
     cell.innerHTML = `
-      <div class="text-xs font-bold text-slate-700">${day}</div>
+      <div class="text-[11px] sm:text-xs font-bold text-slate-700 px-0.5">${day}</div>
       <div class="space-y-1 mt-1">
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
           <input type="checkbox" ${!hasDay ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(dayId) ? "checked" : ""}
-            onchange="toggleBatchId('${dayId}', this.checked)" class="w-3.5 h-3.5 shrink-0" />
+            onchange="toggleBatchId('${dayId}', this.checked)" class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
           <button type="button" onclick="openHistoryShift('${dateStr}', '日班')"
             title="日班${dayStaff}"
-            class="flex-1 text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
-            日班${dayStaff}
+            class="flex-1 min-w-0 text-[10px] sm:text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
+            <span class="sm:hidden">日</span><span class="hidden sm:inline">日班</span>${dayStaff}
           </button>
         </div>
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
           <input type="checkbox" ${!hasNight ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(nightId) ? "checked" : ""}
-            onchange="toggleBatchId('${nightId}', this.checked)" class="w-3.5 h-3.5 shrink-0" />
+            onchange="toggleBatchId('${nightId}', this.checked)" class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
           <button type="button" onclick="openHistoryShift('${dateStr}', '夜班')"
             title="夜班${nightStaff}"
-            class="flex-1 text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
-            夜班${nightStaff}
+            class="flex-1 min-w-0 text-[10px] sm:text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
+            <span class="sm:hidden">夜</span><span class="hidden sm:inline">夜班</span>${nightStaff}
           </button>
         </div>
       </div>
@@ -2998,7 +3224,10 @@ async function batchExportSelected() {
 
     const zipBlob = await zip.generateAsync({ type: "blob" });
     const stamp = getTodayStr().replace(/-/g, "");
-    saveAs(zipBlob, `工程處值班日誌批次匯出_${stamp}_共${exportedCount}份.zip`);
+    const zipName = `工程處值班日誌批次匯出_${stamp}_共${exportedCount}份.zip`;
+    saveAs(zipBlob, zipName);
+
+    await writeAuditLog("EXPORT_ADMIN", "批次打包匯出 ZIP", sortedIds.join(", "), `共匯出 ${exportedCount} 份 Word 至 ${zipName}`);
     hideLoader();
   } catch (err) {
     hideLoader();
@@ -3124,6 +3353,8 @@ async function handleRosterFileUpload(event) {
       APP_STATE.calendarMonth = m - 1;
     }
 
+    await writeAuditLog("ROSTER_USER", "上傳班表自動填入", dominantYm || `${currentYear}-${currentMonth}`, `匯入 ${validCount} 筆值班人員（檔案：${file.name}）`);
+
     hideLoader();
     alert(`班表解析完成！已成功匯入 ${validCount} 筆值班人員姓名至歷史月曆。`);
     await renderHistoryCalendar();
@@ -3134,7 +3365,7 @@ async function handleRosterFileUpload(event) {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制 ===
+// === [模組 11] 管理員後台控制（含手動改當班值班人與歷史修改開關） ===
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單與系統設定...");
@@ -3143,10 +3374,15 @@ async function loadAdminDashboard() {
     document.getElementById("toggle-auto-approve").checked =
       sysSnap.exists && sysSnap.data().autoApproveStaff === true;
 
+    const historyEditEnabled = sysSnap.exists ? (sysSnap.data().allowHistoryEdit !== false) : true;
+    APP_STATE.allowHistoryEdit = historyEditEnabled;
+    document.getElementById("toggle-allow-history-edit").checked = historyEditEnabled;
+
     if (sysSnap.exists && Array.isArray(sysSnap.data().reportUnits) && sysSnap.data().reportUnits.length > 0) {
       APP_STATE.reportUnits = sysSnap.data().reportUnits;
     }
     renderAdminUnitsList();
+    await loadAdminRosterStaffPreview();
 
     const keyInput = document.getElementById("admin-gemini-key-input");
     const keyTag = document.getElementById("admin-key-status-tag");
@@ -3219,6 +3455,79 @@ async function loadAdminDashboard() {
   }
 }
 
+async function loadAdminRosterStaffPreview() {
+  const dateVal = document.getElementById("admin-roster-date")?.value || getTodayStr();
+  const shiftVal = document.getElementById("admin-roster-shift")?.value || "日班";
+  const docId = getShiftDocId(dateVal, shiftVal);
+  const inputEl = document.getElementById("admin-roster-staff-input");
+  if (!inputEl) return;
+
+  try {
+    const logSnap = await db.collection("duty_logs").doc(docId).get();
+    if (logSnap.exists && logSnap.data().dutyStaffName) {
+      inputEl.value = logSnap.data().dutyStaffName;
+      return;
+    }
+    const rosterSnap = await db.collection("duty_rosters").doc(docId).get();
+    inputEl.value = rosterSnap.exists ? (rosterSnap.data().staffName || "") : "";
+  } catch (_) {}
+}
+
+async function adminSaveShiftStaffName() {
+  const dateVal = document.getElementById("admin-roster-date")?.value;
+  const shiftVal = document.getElementById("admin-roster-shift")?.value || "日班";
+  const staffName = (document.getElementById("admin-roster-staff-input")?.value || "").trim();
+
+  if (!dateVal || !staffName) {
+    alert("請選擇日期並輸入值班人員姓名！");
+    return;
+  }
+
+  const docId = getShiftDocId(dateVal, shiftVal);
+  showLoader("正在更新當班值班人員姓名...");
+  try {
+    await db.collection("duty_rosters").doc(docId).set({
+      date: dateVal,
+      shift: shiftVal,
+      staffName: staffName,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+
+    const logRef = db.collection("duty_logs").doc(docId);
+    const logSnap = await logRef.get();
+    if (logSnap.exists) {
+      await logRef.update({ dutyStaffName: staffName });
+    }
+
+    if (APP_STATE.currentLogData && getShiftDocId(APP_STATE.currentLogData.date, APP_STATE.currentLogData.shift) === docId) {
+      APP_STATE.currentLogData.dutyStaffName = staffName;
+      renderLogEditorUI(APP_STATE.isEditMode);
+    }
+
+    await writeAuditLog("ROSTER_USER", "管理員修改當班值班人", docId, `將 ${formatROCDate(dateVal)} ${shiftVal} 值班人員設為「${staffName}」`);
+    hideLoader();
+    alert(`已將 ${formatROCDate(dateVal)} ${shiftVal} 值班人員更新為「${staffName}」！`);
+  } catch (err) {
+    hideLoader();
+    alert("更新失敗：" + err.message);
+  }
+}
+
+async function updateHistoryEditSetting() {
+  const checked = document.getElementById("toggle-allow-history-edit").checked;
+  await db.collection("settings").doc("global").set({ allowHistoryEdit: checked }, { merge: true });
+  APP_STATE.allowHistoryEdit = checked;
+  await writeAuditLog(
+    "EXPORT_ADMIN",
+    "切換歷史日誌修改權限",
+    "settings/global",
+    `測試階段開放修改歷史日誌：${checked ? "開啟" : "關閉（正式保護）"}`
+  );
+  if (APP_STATE.currentLogData) {
+    renderLogEditorUI(APP_STATE.isEditMode);
+  }
+}
+
 function handleAdminDeptPresetChange(uid, selectEl) {
   const inputEl = document.getElementById(`admin-dept-input-${uid}`);
   if (!inputEl) return;
@@ -3244,6 +3553,7 @@ async function adminSaveUserDept(uid) {
       APP_STATE.userProfile.dept = newDept;
       updateNavUserBadge();
     }
+    await writeAuditLog("ROSTER_USER", "管理員更新人員科別/單位", uid, `科別/單位設為「${newDept}」`);
     hideLoader();
     alert(`已成功將科別/單位更新為「${newDept}」！`);
   } catch (err) {
@@ -3286,6 +3596,7 @@ async function adminSaveGeminiApiKey() {
       keyTag.className = "text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800";
     }
     updateAiKeyBadgeStatus();
+    await writeAuditLog("EXPORT_ADMIN", "更新共用 Gemini API Key", "settings/global", "管理員已更新雲端共用 AI 金鑰");
     hideLoader();
     alert("共用 Gemini API Key 已成功更新至 Firebase！所有值班同仁皆可直接使用 AI 辨識。");
   } catch (err) {
@@ -3321,21 +3632,23 @@ async function adminAddReportUnit() {
   }
   APP_STATE.reportUnits.push(val);
   input.value = "";
-  await saveReportUnitsToFirestore();
+  await saveReportUnitsToFirestore(`新增通報單位「${val}」`);
 }
 
 async function adminRemoveReportUnit(idx) {
-  if (!confirm(`確定要移除「${APP_STATE.reportUnits[idx]}」嗎？`)) return;
+  const removed = APP_STATE.reportUnits[idx];
+  if (!confirm(`確定要移除「${removed}」嗎？`)) return;
   APP_STATE.reportUnits.splice(idx, 1);
-  await saveReportUnitsToFirestore();
+  await saveReportUnitsToFirestore(`移除通報單位「${removed}」`);
 }
 
-async function saveReportUnitsToFirestore() {
+async function saveReportUnitsToFirestore(auditDetail = "更新常用通報單位") {
   showLoader("更新常用通報單位清單...");
   try {
     await db.collection("settings").doc("global").set({ reportUnits: APP_STATE.reportUnits }, { merge: true });
     renderAdminUnitsList();
     renderReportUnitDropdown();
+    await writeAuditLog("EXPORT_ADMIN", "更新常用通報單位", "settings/global", auditDetail);
     hideLoader();
   } catch (err) {
     hideLoader();
@@ -3346,12 +3659,212 @@ async function saveReportUnitsToFirestore() {
 async function updateAutoApproveSetting() {
   const checked = document.getElementById("toggle-auto-approve").checked;
   await db.collection("settings").doc("global").set({ autoApproveStaff: checked }, { merge: true });
+  await writeAuditLog("EXPORT_ADMIN", "切換工程處免審核開關", "settings/global", `工程處信箱免審核：${checked ? "開啟" : "關閉"}`);
 }
 
 async function adminUpdateUser(uid, updates) {
   showLoader("更新使用者權限...");
   await db.collection("users").doc(uid).update(updates);
+  await writeAuditLog("ROSTER_USER", "管理員更新人員權限/審核", uid, JSON.stringify(updates));
   await loadAdminDashboard();
+}
+
+// ============================================================================
+// === [模組 12] 管理員專屬：操作稽核紀錄查詢與 CSV / Word 匯出 ===
+// ============================================================================
+function initAuditFiltersIfEmpty() {
+  const sEl = document.getElementById("audit-start-date");
+  const eEl = document.getElementById("audit-end-date");
+  if (!sEl.value) sEl.value = getDaysAgoStr(30);
+  if (!eEl.value) eEl.value = getTodayStr();
+}
+
+function resetAuditFilters() {
+  document.getElementById("audit-start-date").value = getDaysAgoStr(30);
+  document.getElementById("audit-end-date").value = getTodayStr();
+  document.getElementById("audit-category-filter").value = "ALL";
+  document.getElementById("audit-keyword").value = "";
+  loadAuditLogs();
+}
+
+async function loadAuditLogs() {
+  if (APP_STATE.userProfile?.role !== "admin") return;
+
+  initAuditFiltersIfEmpty();
+  const startDate = document.getElementById("audit-start-date").value;
+  const endDate = document.getElementById("audit-end-date").value;
+  const category = document.getElementById("audit-category-filter").value;
+  const keyword = (document.getElementById("audit-keyword").value || "").trim().toLowerCase();
+
+  showLoader("查詢操作稽核紀錄...");
+  try {
+    let query = db.collection("audit_logs").orderBy("createdAt", "desc").limit(500);
+    const snap = await query.get();
+
+    const rows = [];
+    snap.forEach(doc => {
+      const item = doc.data();
+      const dStr = item.logDate || "";
+      if (startDate && dStr && dStr < startDate) return;
+      if (endDate && dStr && dStr > endDate) return;
+      if (category !== "ALL" && item.category !== category) return;
+
+      if (keyword) {
+        const hay = `${item.operatorName || ""} ${item.operatorEmail || ""} ${item.targetId || ""} ${item.actionLabel || ""} ${item.detailText || ""}`.toLowerCase();
+        if (!hay.includes(keyword)) return;
+      }
+
+      rows.push(item);
+    });
+
+    APP_STATE.auditLogsCache = rows;
+    renderAuditLogsTable(rows);
+    hideLoader();
+  } catch (err) {
+    hideLoader();
+    alert("查詢稽核紀錄失敗：" + err.message);
+  }
+}
+
+function getCategoryLabel(cat) {
+  const map = {
+    AUTH: "登入/帳號",
+    LOG: "值班日誌",
+    SUPERVISOR: "監造回報",
+    ROSTER_USER: "班表/人員",
+    EXPORT_ADMIN: "匯出/設定"
+  };
+  return map[cat] || cat || "其他";
+}
+
+function renderAuditLogsTable(rows) {
+  const tbody = document.getElementById("audit-logs-tbody");
+  document.getElementById("audit-count-summary").innerText = `共 ${rows.length} 筆稽核紀錄（最多顯示最新 500 筆）`;
+  tbody.innerHTML = "";
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-slate-400">查無符合條件的操作稽核紀錄</td></tr>`;
+    return;
+  }
+
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    tr.className = "hover:bg-slate-50";
+    tr.innerHTML = `
+      <td class="p-3 font-mono text-xs whitespace-nowrap">${escapeHtml(r.timestampStr || r.logDate || "")}</td>
+      <td class="p-3 font-bold whitespace-nowrap">${escapeHtml(r.operatorName || "")}<br><span class="font-mono text-[11px] font-normal text-slate-500">${escapeHtml(r.operatorEmail || "")}</span></td>
+      <td class="p-3 whitespace-nowrap">${escapeHtml(r.operatorDept || "")}</td>
+      <td class="p-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-800">${escapeHtml(getCategoryLabel(r.category))}</span></td>
+      <td class="p-3 font-semibold">${escapeHtml(r.actionLabel || "")}<br><span class="font-mono text-xs text-sky-700">${escapeHtml(r.targetId || "")}</span></td>
+      <td class="p-3 text-slate-700">${escapeHtml(r.detailText || "")}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function exportAuditLogsCsv() {
+  const rows = APP_STATE.auditLogsCache || [];
+  if (rows.length === 0) {
+    alert("目前無稽核紀錄可匯出！");
+    return;
+  }
+
+  const csvEscape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const headers = ["操作時間", "操作人員", "電子信箱", "科別/單位", "角色", "操作類別", "操作動作", "目標對象", "詳細摘要"];
+  const lines = [headers.map(csvEscape).join(",")];
+
+  rows.forEach(r => {
+    lines.push([
+      r.timestampStr || r.logDate || "",
+      r.operatorName || "",
+      r.operatorEmail || "",
+      r.operatorDept || "",
+      r.operatorRole || "",
+      getCategoryLabel(r.category),
+      r.actionLabel || "",
+      r.targetId || "",
+      r.detailText || ""
+    ].map(csvEscape).join(","));
+  });
+
+  const bom = "\uFEFF";
+  const blob = new Blob([bom + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const fileName = `工程處值班系統_操作稽核紀錄_${getTodayStr().replace(/-/g, "")}.csv`;
+  saveAs(blob, fileName);
+  writeAuditLog("EXPORT_ADMIN", "匯出稽核紀錄 CSV", "audit_logs", `匯出 ${rows.length} 筆紀錄至 ${fileName}`);
+}
+
+async function exportAuditLogsWord() {
+  const rows = APP_STATE.auditLogsCache || [];
+  if (rows.length === 0) {
+    alert("目前無稽核紀錄可匯出！");
+    return;
+  }
+
+  showLoader("正在產生稽核紀錄 Word 報表...");
+  try {
+    const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, BorderStyle, AlignmentType } = window.docx;
+    const thinB = { style: BorderStyle.SINGLE, size: 4, color: "64748B" };
+
+    const makeCell = (txt, bold = false) => new TableCell({
+      margins: { top: 45, bottom: 45, left: 60, right: 60 },
+      borders: { top: thinB, bottom: thinB, left: thinB, right: thinB },
+      children: [new Paragraph({
+        spacing: { before: 0, after: 0 },
+        children: [new TextRun({ text: String(txt || ""), font: "Microsoft JhengHei", size: 17, bold })]
+      })]
+    });
+
+    const tableRows = [
+      new TableRow({
+        children: [
+          makeCell("時間", true),
+          makeCell("人員", true),
+          makeCell("科別", true),
+          makeCell("類別", true),
+          makeCell("動作/對象", true),
+          makeCell("摘要", true)
+        ]
+      }),
+      ...rows.slice(0, 200).map(r => new TableRow({
+        children: [
+          makeCell(r.timestampStr || r.logDate || ""),
+          makeCell(r.operatorName || ""),
+          makeCell(r.operatorDept || ""),
+          makeCell(getCategoryLabel(r.category)),
+          makeCell(`${r.actionLabel || ""} (${r.targetId || ""})`),
+          makeCell(r.detailText || "")
+        ]
+      }))
+    ];
+
+    const doc = new Document({
+      sections: [{
+        properties: { page: { margin: { top: 550, right: 550, bottom: 550, left: 550 } } },
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 140 },
+            children: [new TextRun({ text: "桃園國際機場公司工程處｜值班日誌系統操作稽核報表", font: "Microsoft JhengHei", size: 26, bold: true })]
+          }),
+          new Paragraph({
+            spacing: { after: 120 },
+            children: [new TextRun({ text: `匯出時間：${new Date().toLocaleString("zh-TW")} ｜ 稽核人員：${APP_STATE.userProfile.name} ｜ 筆數：${rows.length} 筆`, font: "Microsoft JhengHei", size: 18 })]
+          }),
+          new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: tableRows })
+        ]
+      }]
+    });
+
+    const blob = await window.docx.Packer.toBlob(doc);
+    const fileName = `工程處值班系統_操作稽核報表_${getTodayStr().replace(/-/g, "")}.docx`;
+    saveAs(blob, fileName);
+    await writeAuditLog("EXPORT_ADMIN", "匯出稽核紀錄 Word", "audit_logs", `匯出 ${rows.length} 筆紀錄至 ${fileName}`);
+    hideLoader();
+  } catch (err) {
+    hideLoader();
+    alert("匯出稽核 Word 失敗：" + err.message);
+  }
 }
 
 function escapeHtml(str) {
