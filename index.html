@@ -26,38 +26,44 @@
     <p id="loader-text" class="text-sm font-medium tracking-wider">系統處理中，請稍候...</p>
   </div>
 
-  <!-- 頂部導覽列 -->
+  <!-- 頂部導覽列（手機直式單行滑動列，不擁擠換行失衡） -->
   <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-3">
-        <div class="bg-sky-600 p-2 rounded-lg">
-          <i class="fa-solid fa-plane-departure text-lg"></i>
+    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="bg-sky-600 p-2 rounded-lg shrink-0">
+            <i class="fa-solid fa-plane-departure text-base sm:text-lg"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-lg font-bold tracking-wide truncate">桃園國際機場公司工程處</h1>
+            <p class="text-[11px] sm:text-xs text-slate-300 truncate">值班日誌數位填報與管理系統</p>
+          </div>
         </div>
-        <div>
-          <h1 class="text-base sm:text-lg font-bold tracking-wide">桃園國際機場公司工程處</h1>
-          <p class="text-xs text-slate-300">值班日誌數位填報與管理系統</p>
-        </div>
+        <span id="nav-user-badge-mobile" class="sm:hidden bg-slate-800 border border-slate-700 px-2.5 py-1 rounded-full text-[11px] text-sky-300 truncate max-w-[155px] hidden"></span>
       </div>
 
-      <!-- 登入後使用者狀態列 -->
-      <div id="nav-user-panel" class="hidden items-center gap-2 sm:gap-3 text-xs sm:text-sm">
-        <span id="nav-user-badge" class="bg-slate-800 border border-slate-700 px-3 py-1 rounded-full text-sky-300"></span>
-        <button id="btn-nav-log" onclick="switchMainTab('log')" class="nav-tab-btn px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 font-medium transition">
+      <!-- 登入後使用者狀態與導覽按鈕列 -->
+      <div id="nav-user-panel" class="hidden items-center gap-1.5 sm:gap-2 text-xs sm:text-sm overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+        <span id="nav-user-badge" class="hidden sm:inline-block bg-slate-800 border border-slate-700 px-3 py-1 rounded-full text-sky-300 whitespace-nowrap shrink-0"></span>
+        <button id="btn-nav-log" onclick="switchMainTab('log')" class="nav-tab-btn px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 font-medium transition whitespace-nowrap shrink-0">
           <i class="fa-solid fa-clipboard-list mr-1"></i>值班日誌
         </button>
-        <button id="btn-nav-supervisor" onclick="switchMainTab('supervisor')" class="nav-tab-btn px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium transition">
+        <button id="btn-nav-supervisor" onclick="switchMainTab('supervisor')" class="nav-tab-btn px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 font-medium transition whitespace-nowrap shrink-0">
           <i class="fa-solid fa-hard-hat mr-1"></i>監造回報
         </button>
-        <button id="btn-nav-history" onclick="switchMainTab('history')" class="nav-tab-btn px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium transition">
+        <button id="btn-nav-history" onclick="switchMainTab('history')" class="nav-tab-btn px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 font-medium transition whitespace-nowrap shrink-0">
           <i class="fa-solid fa-calendar-days mr-1"></i>歷史月曆
         </button>
-        <button id="btn-nav-profile" onclick="switchMainTab('profile')" class="nav-tab-btn px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium transition">
+        <button id="btn-nav-profile" onclick="switchMainTab('profile')" class="nav-tab-btn px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 font-medium transition whitespace-nowrap shrink-0">
           <i class="fa-solid fa-user-pen mr-1"></i>個人資料
         </button>
-        <button id="btn-nav-admin" onclick="switchMainTab('admin')" class="nav-tab-btn hidden px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 font-medium transition">
+        <button id="btn-nav-admin" onclick="switchMainTab('admin')" class="nav-tab-btn hidden px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 font-medium transition whitespace-nowrap shrink-0">
           <i class="fa-solid fa-user-shield mr-1"></i>管理後台
         </button>
-        <button onclick="handleLogout()" class="px-3 py-1.5 rounded bg-rose-600/90 hover:bg-rose-600 font-medium transition" title="登出">
+        <button id="btn-nav-audit" onclick="switchMainTab('audit')" class="nav-tab-btn hidden px-2.5 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-600 font-medium transition whitespace-nowrap shrink-0">
+          <i class="fa-solid fa-shield-cat mr-1"></i>稽核紀錄
+        </button>
+        <button onclick="handleLogout()" class="px-2.5 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-600 font-medium transition whitespace-nowrap shrink-0" title="登出">
           <i class="fa-solid fa-right-from-bracket"></i>
         </button>
       </div>
@@ -65,7 +71,7 @@
   </header>
 
   <!-- 主要內容區 -->
-  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-6">
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5">
 
     <!-- ==================== [區塊 A] 登入與註冊畫面 ==================== -->
     <section id="view-auth" class="max-w-md mx-auto bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden mt-6">
@@ -224,13 +230,28 @@
     <!-- ==================== [區塊 D] 值班日誌主填報畫面 ==================== -->
     <section id="view-log-editor" class="hidden space-y-6">
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-4 mb-6">
-          <h2 id="log-document-title" class="text-lg sm:text-xl font-extrabold text-slate-900">
-            桃園國際機場公司工程處值班日誌
-          </h2>
-          <button id="btn-save-log" onclick="saveDutyLog()" class="hidden px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg shadow transition">
-            <i class="fa-solid fa-floppy-disk mr-1"></i>儲存本班日誌
-          </button>
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b pb-4 mb-6">
+          <div>
+            <h2 id="log-document-title" class="text-lg sm:text-xl font-extrabold text-slate-900">
+              桃園國際機場公司工程處值班日誌
+            </h2>
+            <p id="log-staff-lock-meta" class="text-xs text-slate-500 mt-1"></p>
+          </div>
+
+          <!-- 儲存選項列（是否更新值班人＋是否封存鎖定＋儲存按鈕） -->
+          <div id="save-options-bar" class="hidden flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
+            <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none" title="預設不勾選，避免測試或調班時誤蓋排表人名；若為本人代班/調班值勤請勾選">
+              <input type="checkbox" id="chk-update-staff-name" class="w-4 h-4 text-sky-600 rounded" />
+              <span>設為本班值班人員</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 cursor-pointer select-none" title="勾選後本班日誌將封存鎖定，一般人員僅能唯讀檢視（測試模式開啟時仍可測試）">
+              <input type="checkbox" id="chk-lock-shift-log" class="w-4 h-4 text-amber-600 rounded" />
+              <span>封存鎖定本班</span>
+            </label>
+            <button id="btn-save-log" onclick="saveDutyLog()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg shadow transition">
+              <i class="fa-solid fa-floppy-disk mr-1"></i>儲存本班日誌
+            </button>
+          </div>
         </div>
 
         <!-- ==================== [正面區塊 1] 接班例行檢核 ==================== -->
@@ -248,7 +269,6 @@
           </div>
 
           <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-3 bg-slate-50/50">
-            <!-- 檢核項目編輯與富文本排版工具列 -->
             <div id="chk-edit-panel" class="hidden space-y-2.5 p-3 bg-amber-50 border border-amber-200 rounded-lg">
               <div class="flex flex-wrap items-center gap-1.5 pb-2 border-b border-amber-200">
                 <span class="text-xs font-bold text-amber-900 mr-1"><i class="fa-solid fa-highlighter mr-1"></i>檢核文字樣式（先反白選取文字再點擊）：</span>
@@ -273,7 +293,6 @@
               </div>
             </div>
 
-            <!-- 例行檢核項目列表 -->
             <div id="checklist-container" class="space-y-2.5"></div>
 
             <!-- 鑰匙點交動態表格 -->
@@ -287,13 +306,11 @@
                 </button>
               </div>
 
-              <!-- 共用圓圈數字快捷插入列 -->
               <div class="edit-only-btn hidden flex flex-wrap items-center gap-1.5 mb-3 p-2 bg-amber-50/80 border border-amber-200 rounded-lg">
                 <span class="text-xs font-bold text-amber-900 mr-1"><i class="fa-solid fa-circle-dot mr-1"></i>點擊插入圓圈編號（支援鑰匙名稱與備註欄）：</span>
                 <div id="circle-num-toolbar" class="flex flex-wrap gap-1"></div>
               </div>
 
-              <!-- 新增鑰匙列 -->
               <div id="key-add-bar" class="hidden flex flex-wrap items-center gap-2 mb-3 p-2.5 bg-amber-50 border border-amber-200 rounded-lg">
                 <span id="next-key-circle-preview" class="circle-num-btn px-2.5 py-1 bg-white border border-amber-300 rounded font-bold text-amber-800">⑪</span>
                 <input type="text" id="new-key-name" onfocus="setLastFocusedCircleTarget(this)" placeholder="輸入鑰匙名稱與數量（例：北機坪機房*1隻，未填編號將自動加圓圈號）" class="flex-1 min-w-[220px] px-3 py-1.5 text-sm border rounded bg-white" />
@@ -304,7 +321,6 @@
 
               <div id="keys-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
 
-              <!-- 鑰匙缺漏或借出備註 -->
               <div class="mt-3">
                 <label class="block text-xs font-bold text-slate-600 mb-1">鑰匙缺漏或借出備註說明（自動延續前一班內容）：</label>
                 <input type="text" id="key-remark" onfocus="setLastFocusedCircleTarget(this)" placeholder="例：②、⑥、⑨交由燈光監控席管控中" class="log-input w-full px-3 py-1.5 text-sm border rounded-lg bg-white" />
@@ -380,7 +396,7 @@
             <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <span class="font-bold text-sm text-slate-800">土木 3 號回報內容 <span class="text-xs font-normal text-indigo-700">（編輯框寬度已鎖定為 Word 粗外框實際寬度，所視即所得）</span></span>
-                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded" title="重新拆解所有細項、統一半形括號並依 Word 粗外框寬度最大化合併">
+                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded">
                   <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
                 </button>
               </div>
@@ -409,7 +425,6 @@
           </div>
           <div class="border border-t-0 border-slate-300 rounded-b-lg p-4 space-y-4">
 
-            <!-- AI 智慧辨識工作台（支援「截圖辨識」與「貼上文字辨識」雙模式） -->
             <div id="ai-ocr-box" class="edit-only-btn hidden bg-indigo-50/80 border border-indigo-200 rounded-xl p-4 space-y-3.5">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200/80 pb-2.5">
                 <div>
@@ -435,14 +450,12 @@
                 </div>
               </div>
 
-              <!-- 選用：本機臨時覆寫 API Key -->
               <div id="local-key-override-bar" class="hidden flex flex-col sm:flex-row gap-2 bg-white p-2.5 rounded-lg border border-indigo-200">
                 <input type="password" id="local-gemini-key-input" placeholder="貼上您的 Google Gemini API Key..." class="flex-1 px-3 py-1.5 text-xs font-mono border rounded-lg" />
                 <button type="button" onclick="saveLocalOverrideKey()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg">套用至本機</button>
                 <button type="button" onclick="clearLocalOverrideKey()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg">恢復雲端共用</button>
               </div>
 
-              <!-- 模式 1：拖曳 / 選擇截圖區 -->
               <div id="ai-image-mode-panel" class="space-y-2.5">
                 <div id="ai-drop-zone" onclick="document.getElementById('ai-file-input').click()"
                   class="border-2 border-dashed border-indigo-300 hover:border-indigo-500 bg-white/80 rounded-xl p-5 text-center cursor-pointer transition">
@@ -454,7 +467,6 @@
                   </div>
                 </div>
 
-                <!-- 圖片預覽與開始辨識按鈕 -->
                 <div id="ai-preview-box" class="hidden space-y-2.5">
                   <div class="relative rounded-xl overflow-hidden border border-indigo-200 bg-slate-900 flex justify-center max-h-64">
                     <img id="ai-image-preview" src="" alt="截圖預覽" class="object-contain max-h-64 w-auto" />
@@ -470,7 +482,6 @@
                 </div>
               </div>
 
-              <!-- 模式 2：直接貼上文字內容辨識區 -->
               <div id="ai-text-mode-panel" class="hidden space-y-2.5">
                 <textarea id="ai-raw-text-input" rows="6"
                   placeholder="請直接貼上前一班日誌複製的文字、群組通報內容或交接紀錄...&#10;例如：&#10;已結案：&#10;11/28 0910L，航務處通報，512機坪燈具異常，已派工修復完成。&#10;未結案：&#10;11/28 1500L，OCC通報，W2滑行道中線燈待查測。"
@@ -485,7 +496,6 @@
                 </div>
               </div>
 
-              <!-- AI 辨識結果雙模式校對區 -->
               <div id="ai-verify-panel" class="hidden bg-white border border-emerald-300 rounded-xl p-3.5 space-y-3 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
                   <div class="flex items-center gap-2">
@@ -658,39 +668,43 @@
     </section>
 
     <!-- ==================== [區塊 F] 歷史資料月曆與批次匯出 ==================== -->
-    <section id="view-history" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+    <section id="view-history" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-3 sm:p-6 space-y-4">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b pb-4">
         <div>
-          <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保存 180 天 / 半年）</h2>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900"><i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保存 180 天 / 半年）</h2>
           <p class="text-xs text-slate-500 mt-1">支援上傳 PDF 或圖片班表自動帶入每日值班人員；勾選跨月多筆班別可一鍵打包為 ZIP 下載。</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <label class="cursor-pointer px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
-            <i class="fa-solid fa-file-arrow-up mr-1"></i>上傳班表自動填入 (PDF/圖檔)
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button type="button" id="btn-toggle-history-layout" onclick="toggleHistoryLayoutMode()" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg border border-slate-300">
+            <i class="fa-solid fa-list mr-1"></i><span id="history-layout-label">切換列表檢視</span>
+          </button>
+          <label class="cursor-pointer px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
+            <i class="fa-solid fa-file-arrow-up mr-1"></i>上傳班表 (PDF/圖檔)
             <input type="file" accept=".pdf,image/*,.heic,.heif" onchange="handleRosterFileUpload(event)" class="hidden" />
           </label>
-          <button type="button" onclick="selectAllCurrentMonthLogs()" class="px-3 py-1.5 bg-sky-100 hover:bg-sky-200 text-sky-800 text-xs font-bold rounded-lg border border-sky-300">
+          <button type="button" onclick="selectAllCurrentMonthLogs()" class="px-2.5 py-1.5 bg-sky-100 hover:bg-sky-200 text-sky-800 text-xs font-bold rounded-lg border border-sky-300">
             全選本月
           </button>
-          <button type="button" onclick="clearAllBatchSelections()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-300">
+          <button type="button" onclick="clearAllBatchSelections()" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-300">
             清除全選
           </button>
-          <button onclick="batchExportSelected()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow">
-            <i class="fa-solid fa-file-zipper mr-1"></i>打包 ZIP 匯出 (<span id="batch-count">0</span>)
+          <button onclick="batchExportSelected()" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow">
+            <i class="fa-solid fa-file-zipper mr-1"></i>打包 ZIP (<span id="batch-count">0</span>)
           </button>
         </div>
       </div>
 
       <div class="flex items-center justify-center gap-3 pb-1">
-        <button onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold"><i class="fa-solid fa-chevron-left"></i> 上個月</button>
-        <span id="calendar-month-label" class="font-bold text-base px-4"></span>
-        <button onclick="changeCalendarMonth(1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-sm font-bold">下個月 <i class="fa-solid fa-chevron-right"></i></button>
+        <button onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-xs sm:text-sm font-bold"><i class="fa-solid fa-chevron-left"></i> 上個月</button>
+        <span id="calendar-month-label" class="font-bold text-sm sm:text-base px-2 sm:px-4"></span>
+        <button onclick="changeCalendarMonth(1)" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 rounded text-xs sm:text-sm font-bold">下個月 <i class="fa-solid fa-chevron-right"></i></button>
       </div>
 
-      <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold text-slate-500 py-1">
+      <div id="calendar-weekday-header" class="grid grid-cols-7 gap-1 text-center text-[11px] sm:text-xs font-bold text-slate-500 py-1">
         <div class="text-rose-500">日</div><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div class="text-sky-600">六</div>
       </div>
-      <div id="calendar-grid" class="grid grid-cols-7 gap-1.5"></div>
+      <div id="calendar-grid" class="grid grid-cols-7 gap-1 sm:gap-1.5"></div>
+      <div id="history-list-view" class="hidden space-y-2"></div>
     </section>
 
     <!-- ==================== [區塊 H] 登入人員自行變更個人資料與密碼 ==================== -->
@@ -735,18 +749,55 @@
       <div class="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-shield mr-2 text-amber-600"></i>系統管理員後台</h2>
-          <p class="text-xs text-slate-500 mt-1">管理帳號審核狀態、編輯人員科別/單位、免審核開關、共用 AI 金鑰與常用通報單位清單。</p>
+          <p class="text-xs text-slate-500 mt-1">管理帳號審核、手動改當班值班人、歷史修改測試開關、共用 AI 金鑰與通報單位。</p>
         </div>
 
-        <div class="flex items-center gap-3 bg-amber-50 border border-amber-200 px-4 py-2.5 rounded-lg">
-          <div>
-            <p class="text-xs font-bold text-amber-900">工程處信箱臨時免審核開關</p>
-            <p class="text-[11px] text-amber-700">開啟時 @taoyuan-airport.com 自動通過；外部監造信箱仍須人工審核</p>
+        <div class="flex flex-wrap items-center gap-3">
+          <!-- 測試階段開放修改歷史日誌開關 -->
+          <div class="flex items-center gap-3 bg-sky-50 border border-sky-200 px-3.5 py-2.5 rounded-lg">
+            <div>
+              <p class="text-xs font-bold text-sky-950">測試階段開放修改歷史日誌</p>
+              <p class="text-[11px] text-sky-700">開啟時全體同仁可自由修改歷史/封存班表；關閉後僅管理員可改</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="toggle-allow-history-edit" onchange="updateHistoryEditSetting()" class="sr-only peer">
+              <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-sky-600"></div>
+            </label>
           </div>
-          <label class="relative inline-flex items-center cursor-pointer">
-            <input type="checkbox" id="toggle-auto-approve" onchange="updateAutoApproveSetting()" class="sr-only peer">
-            <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-          </label>
+
+          <!-- 工程處信箱臨時免審核開關 -->
+          <div class="flex items-center gap-3 bg-amber-50 border border-amber-200 px-3.5 py-2.5 rounded-lg">
+            <div>
+              <p class="text-xs font-bold text-amber-900">工程處信箱臨時免審核開關</p>
+              <p class="text-[11px] text-amber-700">開啟時 @taoyuan-airport.com 自動通過；外部監造信箱仍須人工審核</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="toggle-auto-approve" onchange="updateAutoApproveSetting()" class="sr-only peer">
+              <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 管理員手動修改當天值班人員姓名 -->
+      <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
+        <div>
+          <h3 class="font-bold text-sm text-emerald-950"><i class="fa-solid fa-user-check mr-1.5 text-emerald-700"></i>手動修改指定班別「值班人員姓名」（支援調班、代班或班表更正）</h3>
+          <p class="text-xs text-emerald-800 mt-0.5">選擇日期與日／夜班後輸入正確姓名，將同步更新「歷史月曆班表」與「該班日誌值班人」並寫入稽核紀錄。</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="date" id="admin-roster-date" class="px-3 py-1.5 text-sm border border-emerald-300 rounded-lg bg-white" />
+          <select id="admin-roster-shift" onchange="loadAdminRosterStaffPreview()" class="px-3 py-1.5 text-sm border border-emerald-300 rounded-lg bg-white font-medium">
+            <option value="日班">日班</option>
+            <option value="夜班">夜班</option>
+          </select>
+          <button type="button" onclick="loadAdminRosterStaffPreview()" class="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-lg">
+            帶入現有名稱
+          </button>
+          <input type="text" id="admin-roster-staff-input" placeholder="輸入值班人員姓名（例：蔡俊辰）" class="flex-1 min-w-[180px] px-3 py-1.5 text-sm border border-emerald-300 rounded-lg bg-white" />
+          <button type="button" onclick="adminSaveShiftStaffName()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm">
+            <i class="fa-solid fa-check mr-1"></i>更新當班值班人
+          </button>
         </div>
       </div>
 
@@ -807,6 +858,78 @@
             <tbody id="admin-users-tbody" class="divide-y divide-slate-200"></tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+    <!-- ==================== [區塊 I] 管理員專屬：操作稽核紀錄查詢與匯出 ==================== -->
+    <section id="view-audit" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-5">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b pb-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-shield-cat mr-2 text-purple-700"></i>系統操作稽核紀錄（僅限管理員）</h2>
+          <p class="text-xs text-slate-500 mt-1">完整追蹤所有使用者登入、日誌存檔、封存解鎖、班表與人員異動及匯出軌跡，支援 CSV 與 Word 報表匯出。</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="exportAuditLogsCsv()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm">
+            <i class="fa-solid fa-file-csv mr-1"></i>匯出 CSV (Excel)
+          </button>
+          <button type="button" onclick="exportAuditLogsWord()" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm">
+            <i class="fa-solid fa-file-word mr-1"></i>匯出稽核 Word
+          </button>
+        </div>
+      </div>
+
+      <!-- 篩選列 -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">起始日期</label>
+          <input type="date" id="audit-start-date" class="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">結束日期</label>
+          <input type="date" id="audit-end-date" class="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">操作類別</label>
+          <select id="audit-category-filter" class="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white font-medium">
+            <option value="ALL">全部類別</option>
+            <option value="AUTH">登入與帳號</option>
+            <option value="LOG">值班日誌</option>
+            <option value="SUPERVISOR">監造回報</option>
+            <option value="ROSTER_USER">班表與人員</option>
+            <option value="EXPORT_ADMIN">匯出與系統設定</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">人員 / 對象關鍵字</label>
+          <input type="text" id="audit-keyword" placeholder="姓名、Email 或 2026-12-01_D" class="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white" />
+        </div>
+        <div class="self-end flex gap-1.5">
+          <button type="button" onclick="loadAuditLogs()" class="flex-1 px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold rounded-lg">
+            <i class="fa-solid fa-magnifying-glass mr-1"></i>查詢
+          </button>
+          <button type="button" onclick="resetAuditFilters()" class="px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg">
+            重設
+          </button>
+        </div>
+      </div>
+
+      <div id="audit-count-summary" class="text-xs text-slate-500 font-medium">共 0 筆稽核紀錄</div>
+
+      <!-- 稽核紀錄清單 -->
+      <div class="overflow-x-auto border border-slate-200 rounded-xl">
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr class="bg-slate-100 border-b border-slate-300 text-slate-700">
+              <th class="p-3 whitespace-nowrap">操作時間</th>
+              <th class="p-3 whitespace-nowrap">操作人員</th>
+              <th class="p-3 whitespace-nowrap">科別 / 單位</th>
+              <th class="p-3 whitespace-nowrap">類別</th>
+              <th class="p-3 whitespace-nowrap">操作動作 / 對象</th>
+              <th class="p-3">詳細摘要</th>
+            </tr>
+          </thead>
+          <tbody id="audit-logs-tbody" class="divide-y divide-slate-200"></tbody>
+        </table>
       </div>
     </section>
 
