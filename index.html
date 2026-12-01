@@ -92,7 +92,12 @@
           <input type="email" id="login-email" name="username" autocomplete="username" required placeholder="輸入帳號或完整信箱" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
         </div>
         <div>
-          <label for="login-password" class="block text-sm font-semibold mb-1">密碼</label>
+          <div class="flex items-center justify-between mb-1">
+            <label for="login-password" class="block text-sm font-semibold">密碼</label>
+            <button type="button" onclick="handleForgotPassword()" class="text-xs text-sky-600 hover:text-sky-800 hover:underline font-semibold transition">
+              忘記密碼？寄送重設信
+            </button>
+          </div>
           <input type="password" id="login-password" name="password" autocomplete="current-password" required placeholder="請輸入密碼" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-sky-500 outline-none" />
         </div>
 
@@ -112,7 +117,7 @@
             <input type="checkbox" id="chk-privacy-consent" required class="mt-0.5 w-4 h-4 text-sky-600 rounded shrink-0" />
             <span>我同意系統為維護值班紀錄與資安安全，記錄我的登入/操作歷程、來源裝置摘要與資料異動內容，供管理員稽核與 AI 異常偵測使用。</span>
           </label>
-          <p class="text-[11px] text-slate-400 pl-6">密碼或驗證碼連續錯誤達 3 次將鎖定 5 分鐘，並寄送通知信提供一鍵解鎖。</p>
+          <p class="text-[11px] text-slate-400 pl-6">密碼或驗證碼連續錯誤達 3 次將鎖定 5 分鐘；密碼每 90 天須定期變更。</p>
         </div>
 
         <button type="submit" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg shadow transition">
@@ -181,6 +186,35 @@
         <div class="flex justify-between text-xs text-slate-500 pt-2">
           <button type="button" onclick="resendOTP()" class="text-sky-600 hover:underline">重新寄送驗證碼</button>
           <button type="button" onclick="handleLogout()" class="text-rose-500 hover:underline">取消並登出</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ==================== [區塊 B-2] 每 90 天強制變更密碼畫面 ==================== -->
+    <section id="view-force-pwd" class="max-w-md mx-auto bg-white rounded-xl shadow-lg border-2 border-amber-400 p-6 mt-6 hidden">
+      <div class="text-center mb-4">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-100 text-amber-700 mb-2">
+          <i class="fa-solid fa-key text-xl"></i>
+        </div>
+        <h2 class="text-lg font-bold text-slate-900">密碼已達 90 天定期更換期限</h2>
+        <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5 mt-2 text-left leading-relaxed">
+          為符合資安規範，您的登入密碼已滿或超過三個月（90 天），請立即設定一組新密碼（至少 8 碼，須含大小寫英文及數字）；完成後系統將記錄於稽核軌跡並開放工作區。
+        </p>
+      </div>
+      <form onsubmit="handleForcePasswordChange(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">新密碼 <span class="text-rose-500">*</span></label>
+          <input type="password" id="force-new-pwd" required placeholder="至少 8 碼，須含大小寫英文及數字" class="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-amber-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">再次確認新密碼 <span class="text-rose-500">*</span></label>
+          <input type="password" id="force-confirm-pwd" required placeholder="請再次輸入新密碼" class="w-full px-3 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-amber-500 outline-none" />
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg shadow transition">
+          <i class="fa-solid fa-check mr-1"></i>更新密碼並進入系統
+        </button>
+        <div class="text-center pt-1">
+          <button type="button" onclick="handleLogout()" class="text-xs text-rose-500 hover:underline">稍後再改，先登出系統</button>
         </div>
       </form>
     </section>
@@ -280,12 +314,12 @@
                 <span class="text-xs font-bold text-amber-900 mr-1"><i class="fa-solid fa-highlighter mr-1"></i>檢核文字樣式（先反白選取文字再點擊）：</span>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('bold')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold">粗體</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('underline')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs underline">底線</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2 py-0.5 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900">黃底標記</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#1e293b')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-800">黑字</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('removeFormat')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-500">清除格式</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2.5 py-0.5 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900">黃底標記</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2.5 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2.5 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2.5 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#1e293b')" class="px-2.5 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-800">黑字</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('removeFormat')" class="px-2.5 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-500">清除格式</button>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <input type="text" id="new-chk-label" placeholder="輸入新檢核項目內容..." class="flex-1 min-w-[220px] px-3 py-1.5 text-sm border rounded bg-white" />
@@ -717,7 +751,7 @@
     <section id="view-profile" class="hidden max-w-lg mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-5">
       <div class="border-b pb-3">
         <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-pen mr-2 text-sky-600"></i>個人帳號資料與密碼管理</h2>
-        <p class="text-xs text-slate-500 mt-1">您可自行修改顯示姓名與登入密碼；「科別 / 單位」為權限歸屬欄位，如需變更請聯繫系統管理員。</p>
+        <p class="text-xs text-slate-500 mt-1">您可自行修改顯示姓名與登入密碼（每 90 天定期更換）；「科別 / 單位」為權限歸屬欄位，如需變更請聯繫管理員。</p>
       </div>
 
       <form onsubmit="handleUpdateOwnProfile(event)" class="space-y-4">
@@ -758,7 +792,6 @@
           <p class="text-xs text-slate-500 mt-1">管理帳號審核、手動改當班值班人、歷史修改測試開關、AI 稽核通報開關與解除鎖定。</p>
         </div>
 
-        <!-- 三顆系統開關改為 3 等分網格，避免文字擠壓 -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div class="flex items-center justify-between gap-3 bg-purple-50 border border-purple-200 px-4 py-3 rounded-xl">
             <div class="min-w-0">
@@ -795,7 +828,6 @@
         </div>
       </div>
 
-      <!-- 手動修改指定班別值班人 ＋ 解除鎖定 -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
           <div>
@@ -840,7 +872,6 @@
         </div>
       </div>
 
-      <!-- 全體同仁共用 Gemini API Key 設定 ＋ 常用通報單位管理 -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -878,7 +909,6 @@
         </div>
       </div>
 
-      <!-- 使用者清冊表格 -->
       <div>
         <h3 class="font-bold text-sm text-slate-800 mb-2"><i class="fa-solid fa-users mr-1.5 text-slate-600"></i>註冊人員審核、科別單位與權限清冊</h3>
         <div class="overflow-x-auto border border-slate-200 rounded-xl">
@@ -904,7 +934,7 @@
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b pb-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-shield-cat mr-2 text-purple-700"></i>系統操作稽核紀錄（僅限管理員）</h2>
-          <p class="text-xs text-slate-500 mt-1">追蹤登入、驗證失敗/鎖定、日誌存檔、封存解鎖、班表與人員異動及匯出軌跡，每 5 分鐘由 AI 自動分析異常並通報管理員。</p>
+          <p class="text-xs text-slate-500 mt-1">追蹤登入、驗證失敗/鎖定、密碼重設/定期變更、日誌存檔、封存解鎖、班表與人員異動及匯出軌跡，每 5 分鐘由 AI 自動分析異常並通報管理員。</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="exportAuditLogsCsv()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm">
