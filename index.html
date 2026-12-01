@@ -789,7 +789,7 @@
       <div class="border-b pb-4 space-y-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-shield mr-2 text-amber-600"></i>系統管理員後台</h2>
-          <p class="text-xs text-slate-500 mt-1">管理帳號審核、手動改當班值班人、歷史修改測試開關、AI 稽核通報開關與解除鎖定。</p>
+          <p class="text-xs text-slate-500 mt-1">管理帳號審核、手動改當班值班人、歷史修改測試開關、AI 稽核通報開關、手動區間 AI 稽核與解除鎖定。</p>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -825,6 +825,108 @@
               <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
             </label>
           </div>
+        </div>
+      </div>
+
+      <!-- ==================== [新增] 管理員自選時間區間手動 AI 稽核工作台 ==================== -->
+      <div class="bg-gradient-to-br from-purple-50/90 via-indigo-50/60 to-white border border-purple-200 rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-purple-200/80 pb-3">
+          <div>
+            <h3 class="font-bold text-sm sm:text-base text-purple-950">
+              <i class="fa-solid fa-microscope mr-1.5 text-purple-700"></i>手動 AI 操作稽核分析（自選日期＋時分區間）
+            </h3>
+            <p class="text-xs text-purple-800 mt-0.5">
+              挑選起訖日期與時分（HH:mm）或快捷區間，由 Gemini 分析稽核軌跡並先以 <strong>HTML 報告</strong> 呈現，確認後可一鍵<strong>匯出 Word</strong> 或<strong>寄送管理員信箱</strong>。
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] font-bold text-purple-700 mr-0.5">快捷區間：</span>
+            <button type="button" onclick="applyManualAuditPreset('1h')" class="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-xs font-bold transition">過去 1 小時</button>
+            <button type="button" onclick="applyManualAuditPreset('24h')" class="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-xs font-bold transition">過去 24 小時</button>
+            <button type="button" onclick="applyManualAuditPreset('today')" class="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-xs font-bold transition">今日全天</button>
+            <button type="button" onclick="applyManualAuditPreset('dayShift')" class="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-xs font-bold transition">日班 08:30–20:30</button>
+            <button type="button" onclick="applyManualAuditPreset('nightShift')" class="px-2.5 py-1 bg-white hover:bg-purple-100 text-purple-900 border border-purple-300 rounded-lg text-xs font-bold transition">夜班 20:30–08:30</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">起始日期</label>
+            <input type="date" id="ai-audit-start-date" class="w-full px-2.5 py-1.5 text-xs sm:text-sm border border-purple-300 rounded-lg bg-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">起始時間</label>
+            <input type="time" id="ai-audit-start-time" value="00:00" class="w-full px-2.5 py-1.5 text-xs sm:text-sm border border-purple-300 rounded-lg bg-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">結束日期</label>
+            <input type="date" id="ai-audit-end-date" class="w-full px-2.5 py-1.5 text-xs sm:text-sm border border-purple-300 rounded-lg bg-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">結束時間</label>
+            <input type="time" id="ai-audit-end-time" value="23:59" class="w-full px-2.5 py-1.5 text-xs sm:text-sm border border-purple-300 rounded-lg bg-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">操作類別（選填）</label>
+            <select id="ai-audit-category" class="w-full px-2.5 py-1.5 text-xs sm:text-sm border border-purple-300 rounded-lg bg-white font-medium">
+              <option value="ALL">全部類別</option>
+              <option value="AUTH">登入與帳號</option>
+              <option value="LOG">值班日誌</option>
+              <option value="SUPERVISOR">監造回報</option>
+              <option value="ROSTER_USER">班表與人員</option>
+              <option value="EXPORT_ADMIN">匯出與系統設定</option>
+            </select>
+          </div>
+          <div>
+            <button type="button" onclick="runManualAiAuditAnalysis()" class="w-full py-2 px-3 bg-purple-700 hover:bg-purple-800 text-white text-xs sm:text-sm font-bold rounded-lg shadow transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-wand-magic-sparkles"></i>
+              <span>執行 AI 稽核</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- HTML 稽核報告預覽與動作列 -->
+        <div id="manual-ai-report-container" class="hidden bg-white border-2 border-purple-300 rounded-xl p-4 sm:p-6 space-y-5 shadow-sm">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-3.5">
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-800">
+                <i class="fa-solid fa-file-lines mr-1"></i>HTML 稽核報告預覽
+              </span>
+              <span class="text-xs text-slate-500">先檢視完整分析內容，再決定匯出 Word 或寄送管理員信箱</span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="exportManualAuditReportWord()" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
+                <i class="fa-solid fa-file-word mr-1"></i>匯出稽核 Word
+              </button>
+              <button type="button" onclick="toggleManualAuditEmailPanel()" class="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
+                <i class="fa-solid fa-envelope mr-1"></i>寄送至管理員信箱
+              </button>
+              <button type="button" onclick="closeManualAiReport()" class="px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg transition">
+                關閉報告
+              </button>
+            </div>
+          </div>
+
+          <!-- 寄送管理員信箱彈性面板 -->
+          <div id="manual-audit-email-panel" class="hidden bg-teal-50/80 border border-teal-200 rounded-xl p-3.5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-bold text-teal-950">
+                <i class="fa-solid fa-paper-plane mr-1 text-teal-700"></i>選擇收件管理員（預設勾選目前登入者，可加選其他已核准管理員或自訂信箱）
+              </span>
+              <button type="button" onclick="sendManualAuditReportEmail()" class="px-4 py-1.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-lg shadow-sm transition">
+                <i class="fa-solid fa-check mr-1"></i>確認寄出報告
+              </button>
+            </div>
+            <div id="manual-audit-admin-checkboxes" class="flex flex-wrap gap-3 text-xs text-slate-800"></div>
+            <div>
+              <label class="block text-[11px] font-bold text-teal-900 mb-1">自訂補充收件信箱（多筆請用半形逗號「,」分隔，選填）：</label>
+              <input type="text" id="manual-audit-custom-emails" placeholder="例如：admin1@taoyuan-airport.com, admin2@taoyuan-airport.com" class="w-full px-3 py-1.5 text-xs border border-teal-300 rounded-lg bg-white font-mono" />
+            </div>
+          </div>
+
+          <!-- 6 大區塊 HTML 報告渲染容器 -->
+          <div id="manual-ai-report-html" class="space-y-5 text-sm text-slate-800"></div>
         </div>
       </div>
 
