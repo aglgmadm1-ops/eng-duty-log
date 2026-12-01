@@ -280,7 +280,7 @@
                 <span class="text-xs font-bold text-amber-900 mr-1"><i class="fa-solid fa-highlighter mr-1"></i>檢核文字樣式（先反白選取文字再點擊）：</span>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('bold')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold">粗體</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('underline')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs underline">底線</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2.5 py-0.5 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900">黃底標記</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2 py-0.5 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900">黃底標記</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
@@ -752,44 +752,42 @@
 
     <!-- ==================== [區塊 G] 管理員後台 ==================== -->
     <section id="view-admin" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-6">
-      <div class="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
+      <div class="border-b pb-4 space-y-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-shield mr-2 text-amber-600"></i>系統管理員後台</h2>
           <p class="text-xs text-slate-500 mt-1">管理帳號審核、手動改當班值班人、歷史修改測試開關、AI 稽核通報開關與解除鎖定。</p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5">
-          <!-- AI 每 5 分鐘自動稽核通報開關 -->
-          <div class="flex items-center gap-2.5 bg-purple-50 border border-purple-200 px-3 py-2 rounded-lg">
-            <div>
+        <!-- 三顆系統開關改為 3 等分網格，避免文字擠壓 -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="flex items-center justify-between gap-3 bg-purple-50 border border-purple-200 px-4 py-3 rounded-xl">
+            <div class="min-w-0">
               <p class="text-xs font-bold text-purple-950">AI 每 5 分鐘自動稽核通報</p>
-              <p class="text-[11px] text-purple-700">偵測過去 5 分鐘異常自動寄信管理員</p>
+              <p class="text-[11px] text-purple-700 leading-snug mt-0.5">偵測過去 5 分鐘異常自動寄信管理員</p>
             </div>
-            <label class="relative inline-flex items-center cursor-pointer">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input type="checkbox" id="toggle-auto-audit-notify" onchange="updateAutoAuditNotifySetting()" class="sr-only peer">
               <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-700"></div>
             </label>
           </div>
 
-          <!-- 測試階段開放修改歷史日誌開關 -->
-          <div class="flex items-center gap-2.5 bg-sky-50 border border-sky-200 px-3 py-2 rounded-lg">
-            <div>
+          <div class="flex items-center justify-between gap-3 bg-sky-50 border border-sky-200 px-4 py-3 rounded-xl">
+            <div class="min-w-0">
               <p class="text-xs font-bold text-sky-950">測試階段開放修改歷史日誌</p>
-              <p class="text-[11px] text-sky-700">開啟時全體可改歷史/封存；關閉後僅管理員可改</p>
+              <p class="text-[11px] text-sky-700 leading-snug mt-0.5">開啟時全體可改歷史/封存；關閉後僅管理員可改</p>
             </div>
-            <label class="relative inline-flex items-center cursor-pointer">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input type="checkbox" id="toggle-allow-history-edit" onchange="updateHistoryEditSetting()" class="sr-only peer">
               <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-sky-600"></div>
             </label>
           </div>
 
-          <!-- 工程處信箱臨時免審核開關 -->
-          <div class="flex items-center gap-2.5 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg">
-            <div>
+          <div class="flex items-center justify-between gap-3 bg-amber-50 border border-amber-200 px-4 py-3 rounded-xl">
+            <div class="min-w-0">
               <p class="text-xs font-bold text-amber-900">工程處信箱臨時免審核</p>
-              <p class="text-[11px] text-amber-700">開啟時 @taoyuan-airport.com 自動通過</p>
+              <p class="text-[11px] text-amber-700 leading-snug mt-0.5">開啟時 @taoyuan-airport.com 自動通過</p>
             </div>
-            <label class="relative inline-flex items-center cursor-pointer">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input type="checkbox" id="toggle-auto-approve" onchange="updateAutoApproveSetting()" class="sr-only peer">
               <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
             </label>
@@ -797,7 +795,7 @@
         </div>
       </div>
 
-      <!-- 管理員手動修改當天值班人員姓名 ＋ 解除帳號/來源鎖定 -->
+      <!-- 手動修改指定班別值班人 ＋ 解除鎖定 -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
           <div>
@@ -810,93 +808,92 @@
               <option value="日班">日班</option>
               <option value="夜班">夜班</option>
             </select>
-            <button type="button" onclick="loadAdminRosterStaffPreview()" class="px-2.5 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-lg">
+            <button type="button" onclick="loadAdminRosterStaffPreview()" class="px-2.5 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-lg whitespace-nowrap">
               帶入現有名稱
             </button>
             <input type="text" id="admin-roster-staff-input" placeholder="輸入值班人員姓名" class="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs sm:text-sm border border-emerald-300 rounded-lg bg-white" />
-            <button type="button" onclick="adminSaveShiftStaffName()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm">
+            <button type="button" onclick="adminSaveShiftStaffName()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm whitespace-nowrap">
               <i class="fa-solid fa-check mr-1"></i>更新當班值班人
             </button>
           </div>
         </div>
 
         <div class="bg-rose-50/60 border border-rose-200 rounded-xl p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex items-start justify-between gap-2">
             <div>
               <h3 class="font-bold text-sm text-rose-950"><i class="fa-solid fa-unlock-keyhole mr-1.5 text-rose-700"></i>管理員解除「連錯 3 次封鎖」（5 分鐘）</h3>
               <p class="text-xs text-rose-800 mt-0.5">可檢視目前被鎖定的同仁帳號，點擊「一鍵解鎖」或直接輸入 Email 解除。</p>
             </div>
-            <button type="button" onclick="loadActiveLockouts()" class="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-bold rounded-lg shrink-0">
+            <button type="button" onclick="loadActiveLockouts()" class="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-bold rounded-lg shrink-0 whitespace-nowrap">
               <i class="fa-solid fa-rotate mr-1"></i>重新整理
             </button>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <input type="email" id="admin-unlock-email" placeholder="輸入被鎖定帳號 Email" class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs sm:text-sm border border-rose-300 rounded-lg bg-white" />
-            <button type="button" onclick="adminManualUnlockAccount()" class="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg shadow-sm">
+            <button type="button" onclick="adminManualUnlockAccount()" class="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg shadow-sm whitespace-nowrap">
               <i class="fa-solid fa-lock-open mr-1"></i>立即解除鎖定
             </button>
           </div>
-          <!-- 目前鎖定中帳號名單 -->
           <div id="admin-active-lockouts-list" class="space-y-1.5 pt-1">
             <p class="text-xs text-slate-400">目前無鎖定中的帳號</p>
           </div>
         </div>
-
-      <!-- 全體同仁共用 Gemini API Key 設定 -->
-      <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="font-bold text-sm text-indigo-950"><i class="fa-solid fa-key mr-1.5 text-indigo-600"></i>全體同仁共用 Gemini AI 圖片辨識金鑰設定（雲端統一派發）</h3>
-            <p class="text-xs text-indigo-700">金鑰已加密遮罩保護，儲存後所有值班同仁皆可直接使用 AI 截圖辨識、文字辨識與班表解析。</p>
-          </div>
-          <span id="admin-key-status-tag" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800">已設定雲端金鑰</span>
-        </div>
-        <div class="flex flex-col sm:flex-row gap-2">
-          <div class="relative flex-1">
-            <input type="password" id="admin-gemini-key-input" autocomplete="off" placeholder="貼上新的 Gemini API Key 以更新..." class="w-full pr-10 pl-3 py-1.5 text-xs font-mono border border-indigo-300 rounded-lg bg-white" />
-            <button type="button" onclick="toggleAdminKeyVisibility()" class="absolute right-3 top-1.5 text-slate-400 hover:text-slate-600 text-sm" title="顯示/隱藏金鑰">
-              <i id="admin-key-eye-icon" class="fa-regular fa-eye"></i>
-            </button>
-          </div>
-          <button type="button" onclick="adminSaveGeminiApiKey()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm">
-            <i class="fa-solid fa-floppy-disk mr-1"></i>儲存至 Firebase 共用
-          </button>
-        </div>
       </div>
 
-      <!-- 常用通報單位設定區塊 -->
-      <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
+      <!-- 全體同仁共用 Gemini API Key 設定 ＋ 常用通報單位管理 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-sm text-indigo-950"><i class="fa-solid fa-key mr-1.5 text-indigo-600"></i>全體同仁共用 Gemini AI 圖片辨識金鑰設定</h3>
+              <p class="text-xs text-indigo-700 mt-0.5">金鑰已加密遮罩保護，儲存後全體同仁皆可直接辨識。</p>
+            </div>
+            <span id="admin-key-status-tag" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800 whitespace-nowrap">已設定雲端金鑰</span>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <div class="relative flex-1">
+              <input type="password" id="admin-gemini-key-input" autocomplete="off" placeholder="貼上新的 Gemini API Key 以更新..." class="w-full pr-10 pl-3 py-1.5 text-xs font-mono border border-indigo-300 rounded-lg bg-white" />
+              <button type="button" onclick="toggleAdminKeyVisibility()" class="absolute right-3 top-1.5 text-slate-400 hover:text-slate-600 text-sm" title="顯示/隱藏金鑰">
+                <i id="admin-key-eye-icon" class="fa-regular fa-eye"></i>
+              </button>
+            </div>
+            <button type="button" onclick="adminSaveGeminiApiKey()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm whitespace-nowrap shrink-0">
+              <i class="fa-solid fa-floppy-disk mr-1"></i>儲存至 Firebase 共用
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
           <div>
             <h3 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-building-flag mr-1.5 text-sky-600"></i>臨時通報事件「常用通報單位」下拉選單管理</h3>
-            <p class="text-xs text-slate-500">在此新增或移除的單位，將即時同步至值班日誌的通報單位下拉選單中。</p>
+            <p class="text-xs text-slate-500 mt-0.5">新增或移除的單位將即時同步至通報單位下拉選單。</p>
           </div>
           <div class="flex gap-2">
-            <input type="text" id="admin-new-unit-input" placeholder="輸入新通報單位（例：航警局）" class="px-3 py-1.5 text-sm border rounded-lg bg-white" />
-            <button type="button" onclick="adminAddReportUnit()" class="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg">
+            <input type="text" id="admin-new-unit-input" placeholder="輸入新通報單位（例：航警局）" class="flex-1 px-3 py-1.5 text-sm border rounded-lg bg-white" />
+            <button type="button" onclick="adminAddReportUnit()" class="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg whitespace-nowrap shrink-0">
               <i class="fa-solid fa-plus mr-1"></i>新增單位
             </button>
           </div>
+          <div id="admin-units-list" class="flex flex-wrap gap-2 pt-1"></div>
         </div>
-        <div id="admin-units-list" class="flex flex-wrap gap-2 pt-1"></div>
       </div>
 
       <!-- 使用者清冊表格 -->
       <div>
         <h3 class="font-bold text-sm text-slate-800 mb-2"><i class="fa-solid fa-users mr-1.5 text-slate-600"></i>註冊人員審核、科別單位與權限清冊</h3>
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
           <table class="w-full text-left border-collapse text-sm">
             <thead>
               <tr class="bg-slate-100 border-b border-slate-300 text-slate-700">
-                <th class="p-3">姓名</th>
-                <th class="p-3">科別 / 單位（可編輯）</th>
-                <th class="p-3">電子信箱</th>
-                <th class="p-3">角色</th>
-                <th class="p-3">審核狀態</th>
-                <th class="p-3">操作管理</th>
+                <th class="p-3 whitespace-nowrap">姓名</th>
+                <th class="p-3 whitespace-nowrap">科別 / 單位（可編輯）</th>
+                <th class="p-3 whitespace-nowrap">電子信箱</th>
+                <th class="p-3 whitespace-nowrap">角色</th>
+                <th class="p-3 whitespace-nowrap">審核狀態</th>
+                <th class="p-3 whitespace-nowrap">操作管理</th>
               </tr>
             </thead>
-            <tbody id="admin-users-tbody" class="divide-y divide-slate-200"></tbody>
+            <tbody id="admin-users-tbody" class="divide-y divide-slate-200 whitespace-nowrap"></tbody>
           </table>
         </div>
       </div>
