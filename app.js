@@ -38,7 +38,9 @@ let APP_STATE = {
   currentMonthExistingIds: [],
   currentMonthRosterMap: {},
   auditLogsCache: [],
-  userNameByEmailMap: {}
+  userNameByEmailMap: {},
+  approvedAdminsCache: [],
+  currentManualAuditReport: null
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -3674,11 +3676,15 @@ async function loadAdminDashboard() {
     tbody.innerHTML = "";
 
     const presetDepts = ["工程處燈光科", "工程處土木科", "土木3號監造", "動力10號監造"];
+    const adminsList = [];
 
     usersSnap.forEach(doc => {
       const u = doc.data();
       if (u.email) {
         APP_STATE.userNameByEmailMap[u.email.toLowerCase()] = u.name || u.email;
+      }
+      if (u.role === "admin" && u.status === "approved" && u.email) {
+        adminsList.push({ name: u.name || u.email, email: u.email.trim().toLowerCase() });
       }
 
       const statusBadge = u.status === "approved"
@@ -3720,6 +3726,10 @@ async function loadAdminDashboard() {
       `;
       tbody.appendChild(tr);
     });
+
+    APP_STATE.approvedAdminsCache = adminsList;
+    initManualAuditRangeDefaults();
+    renderManualAuditEmailTargets();
 
     await loadActiveLockouts();
     hideLoader();
@@ -4021,6 +4031,717 @@ async function adminUpdateUser(uid, updates) {
   await db.collection("users").doc(uid).update(updates);
   await writeAuditLog("ROSTER_USER", "管理員更新人員權限/審核", uid, JSON.stringify(updates));
   await loadAdminDashboard();
+}
+
+// ============================================================================
+// === [模組 11-B] 管理員專屬：自選時間區間手動 AI 稽核、HTML 報告、Word 匯出與寄信 ===
+// ============================================================================
+function getCurrentTimeHHMM() {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
+
+function initManualAuditRangeDefaults() {
+  const sDateEl = document.getElementById("ai-audit-start-date");
+  const sTimeEl = document.getElementById("ai-audit-start-time");
+  const eDateEl = document.getElementById("ai-audit-end-date");
+  const eTimeEl = document.getElementById("ai-audit-end-time");
+  if (!sDateEl || !sTimeEl || !eDateEl || !eTimeEl) return;
+
+  const today = getTodayStr();
+  if (!sDateEl.value) sDateEl.value = today;
+  if (!sTimeEl.value) sTimeEl.value = "00:00";
+  if (!eDateEl.value) eDateEl.value = today;
+  if (!eTimeEl.value) eTimeEl.value = getCurrentTimeHHMM();
+}
+
+function applyManualAuditPreset(presetKey) {
+  const now = new Date();
+  const sDateEl = document.getElementById("ai-audit-start-date");
+  const sTimeEl = document.getElementById("ai-audit-start-time");
+  const eDateEl = document.getElementById("ai-audit-end-date");
+  const eTimeEl = document.getElementById("ai-audit-end-time");
+  if (!sDateEl || !sTimeEl || !eDateEl || !eTimeEl) return;
+
+  const toDateStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const toTimeStr = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+  if (presetKey === "1h") {
+    const start = new Date(now.getTime() - 60 * 60 * 1000);
+    sDateEl.value = toDateStr(start);
+    sTimeEl.value = toTimeStr(start);
+    eDateEl.value = toDateStr(now);
+    eTimeEl.value = toTimeStr(now);
+  } else if (presetKey === "24h") {
+    const start = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    sDateEl.value = toDateStr(start);
+    sTimeEl.value = toTimeStr(start);
+    eDateEl.value = toDateStr(now);
+    eTimeEl.value = toTimeStr(now);
+  } else if (presetKey === "today") {
+    const today = toDateStr(now);
+    sDateEl.value = today;
+    sTimeEl.value = "00:00";
+    eDateEl.value = today;
+    eTimeEl.value = toTimeStr(now);
+  } else if (presetKey === "dayShift") {
+    const today = toDateStr(now);
+    sDateEl.value = today;
+    sTimeEl.value = "08:30";
+    eDateEl.value = today;
+    eTimeEl.value = "20:30";
+  } else if (presetKey === "nightShift") {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 30, 0);
+    if (now.getHours() < 8 || (now.getHours() === 8 && now.getMinutes() <= 30)) {
+      start.setDate(start.getDate() - 1);
+    }
+    const end = new Date(start.getTime() + 12 * 60 * 60 * 1000);
+    sDateEl.value = toDateStr(start);
+    sTimeEl.value = "20:30";
+    eDateEl.value = toDateStr(end);
+    eTimeEl.value = "08:30";
+  }
+}
+
+function parseAuditRecordTimestampMs(item) {
+  if (item?.createdAt) {
+    if (typeof item.createdAt.toMillis === "function") return item.createdAt.toMillis();
+    if (item.createdAt.seconds) return Number(item.createdAt.seconds) * 1000;
+  }
+  if (item?.timestampStr) {
+    const cleaned = String(item.timestampStr)
+      .replace(/\s+/g, " ")
+      .replace("上午", "AM")
+      .replace("中午", "PM")
+      .replace("下午", "PM")
+      .trim();
+    const parsed = new Date(cleaned).getTime();
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  if (item?.logDate) {
+    const fallback = new Date(`${item.logDate}T00:00:00`).getTime();
+    if (!Number.isNaN(fallback)) return fallback;
+  }
+  return 0;
+}
+
+function computeLocalAuditMetrics(logs) {
+  let loginSuccess = 0;
+  let logoutCount = 0;
+  let authFailed = 0;
+  let lockEvents = 0;
+  let dataMutations = 0;
+  let exportCount = 0;
+
+  const accountSet = new Set();
+  const deviceSet = new Set();
+  const byActor = {};
+
+  logs.forEach(r => {
+    const actorKey = `${r.operatorName || "未知人員"}（${r.operatorEmail || r.operatorUid || "匿名"}）`;
+    accountSet.add(actorKey);
+    if (r.sourceFingerprint) deviceSet.add(r.sourceFingerprint);
+
+    if (!byActor[actorKey]) {
+      byActor[actorKey] = {
+        actor: actorKey,
+        dept: r.operatorDept || "未標示",
+        total: 0,
+        success: 0,
+        failed: 0,
+        devices: new Set()
+      };
+    }
+    byActor[actorKey].total += 1;
+    if (r.sourceFingerprint) byActor[actorKey].devices.add(r.sourceFingerprint);
+
+    const status = String(r.resultStatus || "SUCCESS");
+    const action = String(r.actionLabel || "");
+    const cat = String(r.category || "");
+
+    if (status === "LOCKED" || action.includes("封鎖") || action.includes("鎖定")) {
+      lockEvents += 1;
+    }
+    if (status.startsWith("FAILED_") || action.includes("錯誤") || action.includes("失敗")) {
+      authFailed += 1;
+      byActor[actorKey].failed += 1;
+    } else {
+      byActor[actorKey].success += 1;
+    }
+
+    if (action.includes("登入驗證通過")) loginSuccess += 1;
+    if (action.includes("登出")) logoutCount += 1;
+    if (cat === "LOG" || cat === "SUPERVISOR" || cat === "ROSTER_USER") dataMutations += 1;
+    if (action.includes("匯出") || action.includes("寄送")) exportCount += 1;
+  });
+
+  const actorSummaries = Object.values(byActor).map(a => ({
+    actor: a.actor,
+    dept: a.dept,
+    total: a.total,
+    success: a.success,
+    failed: a.failed,
+    devices: Array.from(a.devices)
+  }));
+
+  return {
+    totalLogs: logs.length,
+    loginSuccess,
+    logoutCount,
+    authFailed,
+    lockEvents,
+    dataMutations,
+    exportCount,
+    accountCount: accountSet.size,
+    deviceCount: deviceSet.size,
+    actorSummaries
+  };
+}
+
+function buildManualAuditPrompt(rangeLabel, categoryLabel, logs, metrics) {
+  return (
+    "你是桃園國際機場公司工程處值班日誌系統的資安與作業稽核分析 AI。\n" +
+    "請針對管理員自選時間區間內的稽核紀錄進行深度分析，並嚴格輸出純 JSON（不得包含 ```json 或 markdown 標記）。\n" +
+    "請完整涵蓋以下 6 大區塊所需的分析結果：\n" +
+    "1. 整體風險評級與摘要（riskLevel：高 / 中 / 低 / 無異常；summary：2～4 句白話摘要）\n" +
+    "2. 異常與可疑行為明細（findings 陣列，每項包含 severity、time、target、reason、actionSuggestion；若無顯著異常請回傳空陣列 [] 並在 summary 說明，或將輕微觀察列為低風險）\n" +
+    "3. 人員與來源裝置軌跡觀察（deviceObservations 陣列，每項包含 actor、summary；協助比對桌機/手機交錯、多裝置切換或缺漏來源指紋是否為正常值班/測試）\n" +
+    "4. 建議後續處置清單（recommendations 字串陣列，列出 2～5 條具體可執行行動）\n\n" +
+    "JSON 結構如下：\n" +
+    "{\n" +
+    '  "riskLevel": "高 / 中 / 低 / 無異常",\n' +
+    '  "summary": "2～4句白話摘要",\n' +
+    '  "findings": [\n' +
+    '    { "severity": "低風險", "time": "時間", "target": "涉及帳號或對象", "reason": "異常原因判讀", "actionSuggestion": "建議處置方式" }\n' +
+    "  ],\n" +
+    '  "deviceObservations": [\n' +
+    '    { "actor": "人員與信箱", "summary": "操作次數、成功/失敗與來源裝置指紋觀察" }\n' +
+    "  ],\n" +
+    '  "recommendations": ["建議處置1", "建議處置2"]\n' +
+    "}\n\n" +
+    `稽核區間：${rangeLabel}\n` +
+    `篩選類別：${categoryLabel}\n` +
+    `統計指標：${JSON.stringify({
+      totalLogs: metrics.totalLogs,
+      loginSuccess: metrics.loginSuccess,
+      logoutCount: metrics.logoutCount,
+      authFailed: metrics.authFailed,
+      lockEvents: metrics.lockEvents,
+      dataMutations: metrics.dataMutations,
+      exportCount: metrics.exportCount,
+      accountCount: metrics.accountCount,
+      deviceCount: metrics.deviceCount
+    })}\n\n` +
+    "區間內稽核明細（依時間先後）：\n" +
+    JSON.stringify(logs, null, 2)
+  );
+}
+
+async function runManualAiAuditAnalysis() {
+  if (APP_STATE.userProfile?.role !== "admin") return;
+
+  initManualAuditRangeDefaults();
+  const sDate = document.getElementById("ai-audit-start-date").value;
+  const sTime = document.getElementById("ai-audit-start-time").value || "00:00";
+  const eDate = document.getElementById("ai-audit-end-date").value;
+  const eTime = document.getElementById("ai-audit-end-time").value || "23:59";
+  const category = document.getElementById("ai-audit-category").value || "ALL";
+
+  if (!sDate || !eDate) {
+    alert("請先選擇「起始日期」與「結束日期」！");
+    return;
+  }
+
+  const startMs = new Date(`${sDate}T${sTime}:00`).getTime();
+  const endMs = new Date(`${eDate}T${eTime}:59`).getTime();
+
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || startMs > endMs) {
+    alert("起訖日期與時間區間無效，請確認起始時間早於或等於結束時間！");
+    return;
+  }
+
+  const apiKey = getEffectiveGeminiApiKey();
+  if (!apiKey) {
+    alert("尚未設定 Gemini API Key，請先於管理後台設定共用金鑰或於 AI 工作台切換本機金鑰！");
+    return;
+  }
+
+  const rangeLabel = `${sDate.replace(/-/g, "/")} ${sTime} ～ ${eDate.replace(/-/g, "/")} ${eTime}`;
+  const categoryLabel = category === "ALL" ? "全部類別" : getCategoryLabel(category);
+
+  showLoader("正在讀取區間內稽核紀錄並執行 AI 分析...");
+  try {
+    const snap = await db.collection("audit_logs").orderBy("createdAt", "desc").limit(500).get();
+    const filteredLogs = [];
+
+    snap.forEach(doc => {
+      const item = doc.data();
+      if (category !== "ALL" && item.category !== category) return;
+      const tsMs = parseAuditRecordTimestampMs(item);
+      if (tsMs >= startMs && tsMs <= endMs) {
+        filteredLogs.push({
+          timestampStr: item.timestampStr || item.logDate || "",
+          operatorName: item.operatorName || "",
+          operatorEmail: item.operatorEmail || "",
+          operatorDept: item.operatorDept || "",
+          operatorRole: item.operatorRole || "",
+          category: item.category || "",
+          actionLabel: item.actionLabel || "",
+          targetId: item.targetId || "",
+          resultStatus: item.resultStatus || "SUCCESS",
+          sourceFingerprint: item.sourceFingerprint || "",
+          detailText: item.detailText || "",
+          _tsMs: tsMs
+        });
+      }
+    });
+
+    filteredLogs.sort((a, b) => a._tsMs - b._tsMs);
+    const cleanLogsForAi = filteredLogs.map(({ _tsMs, ...rest }) => rest);
+    const metrics = computeLocalAuditMetrics(cleanLogsForAi);
+
+    let aiAnalysis = {
+      riskLevel: cleanLogsForAi.length === 0 ? "無異常" : "低",
+      summary: cleanLogsForAi.length === 0
+        ? `所選區間（${rangeLabel}）內查無操作稽核紀錄，系統無異常活動。`
+        : `所選區間（${rangeLabel}）共納入 ${cleanLogsForAi.length} 筆紀錄，整體運作大致正常。`,
+      findings: [],
+      deviceObservations: metrics.actorSummaries.map(a => ({
+        actor: a.actor,
+        summary: `共 ${a.total} 筆操作（成功 ${a.success}／失敗 ${a.failed}），來源裝置：${a.devices.length ? a.devices.join("、") : "未帶來源指紋"}`
+      })),
+      recommendations: ["持續留意高權限設定異動、連續登入/驗證碼失敗與非值班時段操作。"]
+    };
+
+    if (cleanLogsForAi.length > 0) {
+      const prompt = buildManualAuditPrompt(rangeLabel, categoryLabel, cleanLogsForAi, metrics);
+      const resObj = await callGeminiJsonModel(apiKey, [{ text: prompt }], (mName) => {
+        document.getElementById("loader-text").innerText = `正在使用 ${mName} 產出 AI 稽核報告...`;
+      });
+      aiAnalysis = {
+        riskLevel: resObj.parsed?.riskLevel || "低",
+        summary: resObj.parsed?.summary || aiAnalysis.summary,
+        findings: Array.isArray(resObj.parsed?.findings) ? resObj.parsed.findings : [],
+        deviceObservations: Array.isArray(resObj.parsed?.deviceObservations) && resObj.parsed.deviceObservations.length > 0
+          ? resObj.parsed.deviceObservations
+          : aiAnalysis.deviceObservations,
+        recommendations: Array.isArray(resObj.parsed?.recommendations) && resObj.parsed.recommendations.length > 0
+          ? resObj.parsed.recommendations
+          : aiAnalysis.recommendations
+      };
+    }
+
+    const reportObj = {
+      systemName: "桃園國際機場公司工程處值班日誌填報系統",
+      reportType: "手動區間稽核",
+      rangeLabel,
+      categoryLabel,
+      generatedAt: new Date().toLocaleString("zh-TW"),
+      operatorName: APP_STATE.userProfile?.name || "",
+      operatorEmail: APP_STATE.userProfile?.email || "",
+      metrics,
+      analysis: aiAnalysis
+    };
+
+    APP_STATE.currentManualAuditReport = reportObj;
+    renderManualAuditReportHtml(reportObj);
+    renderManualAuditEmailTargets();
+
+    document.getElementById("manual-ai-report-container").classList.remove("hidden");
+
+    await writeAuditLog(
+      "EXPORT_ADMIN",
+      "執行手動 AI 區間稽核",
+      rangeLabel,
+      `類別：${categoryLabel}；分析紀錄：${cleanLogsForAi.length} 筆；風險等級：${aiAnalysis.riskLevel}`
+    );
+
+    hideLoader();
+  } catch (err) {
+    hideLoader();
+    alert("執行手動 AI 稽核失敗：" + err.message);
+  }
+}
+
+function getRiskBadgeClass(riskLevel) {
+  const r = String(riskLevel || "");
+  if (r.includes("高")) return "bg-rose-100 text-rose-800 border-rose-300";
+  if (r.includes("中")) return "bg-amber-100 text-amber-900 border-amber-300";
+  if (r.includes("低")) return "bg-sky-100 text-sky-900 border-sky-300";
+  return "bg-emerald-100 text-emerald-900 border-emerald-300";
+}
+
+function renderManualAuditReportHtml(rep) {
+  const box = document.getElementById("manual-ai-report-html");
+  if (!box || !rep) return;
+
+  const { metrics, analysis } = rep;
+  const badgeCls = getRiskBadgeClass(analysis.riskLevel);
+
+  const findingsHtml = (analysis.findings && analysis.findings.length > 0)
+    ? analysis.findings.map((f, idx) => `
+        <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50/70 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-bold text-slate-900">${idx + 1}. ${escapeHtml(f.target || "未標示對象")}</span>
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${getRiskBadgeClass(f.severity)}">${escapeHtml(f.severity || "觀察")}</span>
+          </div>
+          <p class="text-xs text-slate-500 font-mono">發生時間：${escapeHtml(f.time || "未標示")}</p>
+          <p class="text-xs sm:text-sm text-slate-800"><strong class="text-slate-900">異常原因判讀：</strong>${escapeHtml(f.reason || "")}</p>
+          <p class="text-xs sm:text-sm text-indigo-900"><strong class="text-indigo-950">建議處置方式：</strong>${escapeHtml(f.actionSuggestion || "")}</p>
+        </div>
+      `).join("")
+    : `<div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium">
+         本區間查無顯著異常行為。
+       </div>`;
+
+  const obsHtml = (analysis.deviceObservations && analysis.deviceObservations.length > 0)
+    ? analysis.deviceObservations.map(obs => `
+        <li class="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm">
+          <span class="font-bold text-slate-900">${escapeHtml(obs.actor || "未知人員")}：</span>
+          <span class="text-slate-700">${escapeHtml(obs.summary || "")}</span>
+        </li>
+      `).join("")
+    : `<li class="text-xs text-slate-500">無人員與裝置軌跡資料</li>`;
+
+  const recHtml = (analysis.recommendations && analysis.recommendations.length > 0)
+    ? analysis.recommendations.map((rec, i) => `
+        <li class="flex items-start gap-2 text-xs sm:text-sm text-slate-800">
+          <span class="w-5 h-5 rounded-full bg-purple-700 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">${i + 1}</span>
+          <span>${escapeHtml(rec)}</span>
+        </li>
+      `).join("")
+    : `<li class="text-xs text-slate-500">暫無額外處置建議</li>`;
+
+  box.innerHTML = `
+    <div class="bg-slate-900 text-white rounded-xl p-4 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h4 class="text-base sm:text-lg font-extrabold tracking-wide">【${escapeHtml(rep.systemName)}】AI 操作稽核分析報告</h4>
+        <span class="px-3 py-1 rounded-full text-xs font-bold bg-purple-600 text-white">${escapeHtml(rep.reportType)}</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs text-slate-300 pt-1">
+        <div><strong class="text-sky-300">稽核區間：</strong>${escapeHtml(rep.rangeLabel)}</div>
+        <div><strong class="text-sky-300">產生時間：</strong>${escapeHtml(rep.generatedAt)}</div>
+        <div><strong class="text-sky-300">執行人員：</strong>${escapeHtml(rep.operatorName)}（管理員）</div>
+        <div><strong class="text-sky-300">分析紀錄數：</strong>共 ${metrics.totalLogs} 筆（${escapeHtml(rep.categoryLabel)}）</div>
+      </div>
+    </div>
+
+    <div class="border border-slate-200 rounded-xl p-4 space-y-2 bg-white">
+      <div class="flex flex-wrap items-center gap-2">
+        <h5 class="font-bold text-sm sm:text-base text-slate-900">一、整體風險評級與摘要總結</h5>
+        <span class="px-3 py-0.5 rounded-full text-xs font-extrabold border ${badgeCls}">風險等級：${escapeHtml(analysis.riskLevel)}</span>
+      </div>
+      <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">${escapeHtml(analysis.summary)}</p>
+    </div>
+
+    <div class="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
+      <h5 class="font-bold text-sm sm:text-base text-slate-900">二、關鍵指標統計（KPI 摘要）</h5>
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-center">
+        <div class="bg-slate-50 border rounded-lg p-2">
+          <div class="text-[11px] text-slate-500">總操作筆數</div>
+          <div class="text-base font-extrabold text-slate-900">${metrics.totalLogs}</div>
+        </div>
+        <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-2">
+          <div class="text-[11px] text-emerald-700">登入成功</div>
+          <div class="text-base font-extrabold text-emerald-800">${metrics.loginSuccess}</div>
+        </div>
+        <div class="bg-slate-50 border rounded-lg p-2">
+          <div class="text-[11px] text-slate-600">登出次數</div>
+          <div class="text-base font-extrabold text-slate-800">${metrics.logoutCount}</div>
+        </div>
+        <div class="bg-rose-50 border border-rose-200 rounded-lg p-2">
+          <div class="text-[11px] text-rose-700">驗證失敗</div>
+          <div class="text-base font-extrabold text-rose-800">${metrics.authFailed}</div>
+        </div>
+        <div class="bg-amber-50 border border-amber-200 rounded-lg p-2">
+          <div class="text-[11px] text-amber-800">鎖定事件</div>
+          <div class="text-base font-extrabold text-amber-900">${metrics.lockEvents}</div>
+        </div>
+        <div class="bg-sky-50 border border-sky-200 rounded-lg p-2">
+          <div class="text-[11px] text-sky-700">資料異動</div>
+          <div class="text-base font-extrabold text-sky-900">${metrics.dataMutations}</div>
+        </div>
+        <div class="bg-indigo-50 border border-indigo-200 rounded-lg p-2">
+          <div class="text-[11px] text-indigo-700">匯出/寄送</div>
+          <div class="text-base font-extrabold text-indigo-900">${metrics.exportCount}</div>
+        </div>
+        <div class="bg-purple-50 border border-purple-200 rounded-lg p-2">
+          <div class="text-[11px] text-purple-700">來源裝置數</div>
+          <div class="text-base font-extrabold text-purple-900">${metrics.deviceCount}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-white">
+      <h5 class="font-bold text-sm sm:text-base text-slate-900">三、異常與可疑行為明細（Findings）</h5>
+      <div class="space-y-2.5">${findingsHtml}</div>
+    </div>
+
+    <div class="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-white">
+      <h5 class="font-bold text-sm sm:text-base text-slate-900">四、人員與來源裝置軌跡觀察</h5>
+      <ul class="space-y-2">${obsHtml}</ul>
+    </div>
+
+    <div class="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-purple-50/40">
+      <h5 class="font-bold text-sm sm:text-base text-slate-900">五、建議後續處置清單</h5>
+      <ul class="space-y-2">${recHtml}</ul>
+    </div>
+  `;
+}
+
+function closeManualAiReport() {
+  APP_STATE.currentManualAuditReport = null;
+  document.getElementById("manual-ai-report-container").classList.add("hidden");
+  document.getElementById("manual-audit-email-panel").classList.add("hidden");
+}
+
+function toggleManualAuditEmailPanel() {
+  const panel = document.getElementById("manual-audit-email-panel");
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) {
+    renderManualAuditEmailTargets();
+  }
+}
+
+async function renderManualAuditEmailTargets() {
+  const wrap = document.getElementById("manual-audit-admin-checkboxes");
+  if (!wrap) return;
+
+  if (!APP_STATE.approvedAdminsCache || APP_STATE.approvedAdminsCache.length === 0) {
+    try {
+      const snap = await db.collection("users").where("role", "==", "admin").where("status", "==", "approved").get();
+      const list = [];
+      snap.forEach(doc => {
+        const d = doc.data();
+        if (d.email) list.push({ name: d.name || d.email, email: d.email.trim().toLowerCase() });
+      });
+      APP_STATE.approvedAdminsCache = list;
+    } catch (_) {}
+  }
+
+  const curEmail = (APP_STATE.userProfile?.email || APP_STATE.currentUser?.email || "").toLowerCase();
+  const candidates = [...(APP_STATE.approvedAdminsCache || [])];
+  if (curEmail && !candidates.some(c => c.email === curEmail)) {
+    candidates.unshift({ name: APP_STATE.userProfile?.name || curEmail, email: curEmail });
+  }
+
+  if (candidates.length === 0) {
+    wrap.innerHTML = `<span class="text-xs text-slate-500">查無已核准管理員，請於下方自訂收件信箱。</span>`;
+    return;
+  }
+
+  wrap.innerHTML = candidates.map((adm, idx) => {
+    const checked = adm.email === curEmail || idx === 0;
+    return `
+      <label class="inline-flex items-center gap-1.5 bg-white border border-teal-200 px-2.5 py-1 rounded-lg cursor-pointer">
+        <input type="checkbox" class="manual-audit-admin-chk w-3.5 h-3.5 text-teal-700 rounded" value="${escapeHtml(adm.email)}" ${checked ? "checked" : ""} />
+        <span class="font-bold">${escapeHtml(adm.name)}</span>
+        <span class="font-mono text-[11px] text-slate-500">(${escapeHtml(adm.email)})</span>
+      </label>
+    `;
+  }).join("");
+}
+
+function buildManualAuditPlainTextSummary(rep) {
+  const { metrics, analysis } = rep;
+  let txt =
+    `【${rep.systemName}】AI 操作稽核分析報告（${rep.reportType}）\n` +
+    `稽核區間：${rep.rangeLabel}\n` +
+    `產生時間：${rep.generatedAt}\n` +
+    `執行人員：${rep.operatorName}（${rep.operatorEmail}）\n` +
+    `分析紀錄數：共 ${metrics.totalLogs} 筆（${rep.categoryLabel}）\n\n` +
+    `一、整體風險評級與摘要\n` +
+    `風險等級：${analysis.riskLevel}\n` +
+    `摘要：${analysis.summary}\n\n` +
+    `二、關鍵統計摘要\n` +
+    `總筆數 ${metrics.totalLogs}｜登入成功 ${metrics.loginSuccess}｜登出 ${metrics.logoutCount}｜驗證失敗 ${metrics.authFailed}｜鎖定 ${metrics.lockEvents}｜資料異動 ${metrics.dataMutations}｜匯出/寄送 ${metrics.exportCount}｜來源裝置 ${metrics.deviceCount}\n\n` +
+    `三、異常與可疑行為明細\n`;
+
+  if (!analysis.findings || analysis.findings.length === 0) {
+    txt += "本區間查無顯著異常行為。\n";
+  } else {
+    analysis.findings.forEach((f, idx) => {
+      txt += `${idx + 1}. [${f.severity || "觀察"}] ${f.target || ""}（${f.time || ""}）\n   原因：${f.reason || ""}\n   處置：${f.actionSuggestion || ""}\n`;
+    });
+  }
+
+  txt += `\n四、人員與來源裝置軌跡觀察\n`;
+  (analysis.deviceObservations || []).forEach(obs => {
+    txt += `• ${obs.actor || ""}：${obs.summary || ""}\n`;
+  });
+
+  txt += `\n五、建議後續處置清單\n`;
+  (analysis.recommendations || []).forEach((rec, idx) => {
+    txt += `${idx + 1}. ${rec}\n`;
+  });
+
+  return txt;
+}
+
+async function sendManualAuditReportEmail() {
+  const rep = APP_STATE.currentManualAuditReport;
+  if (!rep) {
+    alert("請先執行 AI 稽核產出報告！");
+    return;
+  }
+
+  const checkedEmails = Array.from(document.querySelectorAll(".manual-audit-admin-chk:checked"))
+    .map(el => el.value.trim().toLowerCase())
+    .filter(Boolean);
+
+  const customRaw = (document.getElementById("manual-audit-custom-emails")?.value || "");
+  const customEmails = customRaw.split(",")
+    .map(s => s.trim().toLowerCase())
+    .filter(s => s && s.includes("@"));
+
+  const recipients = Array.from(new Set([...checkedEmails, ...customEmails]));
+  if (recipients.length === 0) {
+    alert("請至少勾選一位管理員或輸入有效的收件信箱！");
+    return;
+  }
+
+  showLoader("正在寄送 AI 操作稽核報告至管理員信箱...");
+  try {
+    const plainBody = buildManualAuditPlainTextSummary(rep);
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "send_audit_report_email",
+        toEmails: recipients,
+        subject: `【工程處值班系統 AI 稽核報告｜風險：${rep.analysis.riskLevel}】${rep.rangeLabel}`,
+        reportText: plainBody
+      })
+    });
+    const data = await res.json();
+    if (!data.success) {
+      throw new Error(data.message || "寄送失敗");
+    }
+
+    await writeAuditLog(
+      "EXPORT_ADMIN",
+      "寄送手動 AI 稽核報告",
+      rep.rangeLabel,
+      `寄送至：${recipients.join(", ")}；風險等級：${rep.analysis.riskLevel}`
+    );
+
+    hideLoader();
+    alert(`AI 稽核報告已成功寄送至：${recipients.join("、")}`);
+  } catch (err) {
+    hideLoader();
+    alert("寄送稽核報告失敗：" + err.message);
+  }
+}
+
+async function exportManualAuditReportWord() {
+  const rep = APP_STATE.currentManualAuditReport;
+  if (!rep) {
+    alert("請先執行 AI 稽核產出報告！");
+    return;
+  }
+
+  showLoader("正在產生 AI 稽核報告 Word 檔案...");
+  try {
+    const { Document, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, BorderStyle, AlignmentType } = window.docx;
+    const thinB = { style: BorderStyle.SINGLE, size: 4, color: "64748B" };
+    const { metrics, analysis } = rep;
+
+    const makePara = (text, opts = {}) => new Paragraph({
+      spacing: { before: 40, after: 40, line: 220 },
+      ...opts,
+      children: [new TextRun({
+        text: String(text || ""),
+        font: "Microsoft JhengHei",
+        size: opts.size || 20,
+        bold: !!opts.bold
+      })]
+    });
+
+    const kpiRows = [
+      new TableRow({
+        children: ["總操作筆數", "登入成功", "登出次數", "驗證失敗", "鎖定事件", "資料異動", "匯出/寄送", "來源裝置數"].map(h =>
+          new TableCell({
+            margins: { top: 45, bottom: 45, left: 50, right: 50 },
+            borders: { top: thinB, bottom: thinB, left: thinB, right: thinB },
+            children: [makePara(h, { alignment: AlignmentType.CENTER, bold: true, size: 18, spacing: { before: 0, after: 0 } })]
+          })
+        )
+      }),
+      new TableRow({
+        children: [
+          metrics.totalLogs,
+          metrics.loginSuccess,
+          metrics.logoutCount,
+          metrics.authFailed,
+          metrics.lockEvents,
+          metrics.dataMutations,
+          metrics.exportCount,
+          metrics.deviceCount
+        ].map(v =>
+          new TableCell({
+            margins: { top: 45, bottom: 45, left: 50, right: 50 },
+            borders: { top: thinB, bottom: thinB, left: thinB, right: thinB },
+            children: [makePara(String(v), { alignment: AlignmentType.CENTER, bold: true, size: 19, spacing: { before: 0, after: 0 } })]
+          })
+        )
+      })
+    ];
+
+    const children = [
+      makePara(`【${rep.systemName}】AI 操作稽核分析報告（${rep.reportType}）`, { alignment: AlignmentType.CENTER, bold: true, size: 26 }),
+      makePara(`稽核區間：${rep.rangeLabel}  ｜  產生時間：${rep.generatedAt}`, { size: 18 }),
+      makePara(`執行人員：${rep.operatorName}（${rep.operatorEmail}）  ｜  分析紀錄數：共 ${metrics.totalLogs} 筆（${rep.categoryLabel}）`, { size: 18 }),
+      makePara("一、整體風險評級與摘要總結", { bold: true, size: 22, spacing: { before: 140, after: 40 } }),
+      makePara(`風險等級：${analysis.riskLevel}`, { bold: true, size: 20 }),
+      makePara(analysis.summary, { size: 20 }),
+      makePara("二、關鍵指標統計（KPI 摘要）", { bold: true, size: 22, spacing: { before: 140, after: 60 } }),
+      new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: kpiRows }),
+      makePara("三、異常與可疑行為明細", { bold: true, size: 22, spacing: { before: 140, after: 40 } })
+    ];
+
+    if (!analysis.findings || analysis.findings.length === 0) {
+      children.push(makePara("本區間查無顯著異常行為。", { size: 20 }));
+    } else {
+      analysis.findings.forEach((f, idx) => {
+        children.push(makePara(`${idx + 1}. [${f.severity || "觀察"}] ${f.target || ""}（${f.time || ""}）`, { bold: true, size: 20 }));
+        children.push(makePara(`   異常原因判讀：${f.reason || ""}`, { size: 19 }));
+        children.push(makePara(`   建議處置方式：${f.actionSuggestion || ""}`, { size: 19 }));
+      });
+    }
+
+    children.push(makePara("四、人員與來源裝置軌跡觀察", { bold: true, size: 22, spacing: { before: 140, after: 40 } }));
+    (analysis.deviceObservations || []).forEach(obs => {
+      children.push(makePara(`• ${obs.actor || ""}：${obs.summary || ""}`, { size: 19 }));
+    });
+
+    children.push(makePara("五、建議後續處置清單", { bold: true, size: 22, spacing: { before: 140, after: 40 } }));
+    (analysis.recommendations || []).forEach((rec, idx) => {
+      children.push(makePara(`${idx + 1}. ${rec}`, { size: 19 }));
+    });
+
+    const doc = new Document({
+      sections: [{
+        properties: { page: { margin: { top: 550, right: 550, bottom: 550, left: 550 } } },
+        children
+      }]
+    });
+
+    const blob = await window.docx.Packer.toBlob(doc);
+    const stamp = getTodayStr().replace(/-/g, "");
+    const fileName = `工程處值班系統_AI稽核分析報告_${stamp}.docx`;
+    saveAs(blob, fileName);
+
+    await writeAuditLog(
+      "EXPORT_ADMIN",
+      "匯出手動 AI 稽核 Word",
+      rep.rangeLabel,
+      `下載檔案：${fileName}；風險等級：${analysis.riskLevel}`
+    );
+
+    hideLoader();
+  } catch (err) {
+    hideLoader();
+    alert("匯出 AI 稽核 Word 失敗：" + err.message);
+  }
 }
 
 // ============================================================================
