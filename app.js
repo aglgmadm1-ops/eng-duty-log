@@ -13,6 +13,7 @@ const db = firebase.firestore();
 // === [模組 2] 全域狀態管理 ===
 // ============================================================================
 const FALLBACK_SHARED_GEMINI_KEY = "";
+const PASSWORD_MAX_AGE_DAYS = 90; // 每三個月（90 天）須強制變更密碼
 
 let APP_STATE = {
   currentUser: null,
@@ -124,7 +125,6 @@ function getSourceFingerprint() {
   return `${devId}|${isMobile}|${platform}|${scr}`;
 }
 
-// 寫入操作稽核紀錄（支援已登入操作與未登入前驗證失敗/鎖定事件）
 async function writeAuditLog(category, actionLabel, targetId, detailText, extraMeta = {}) {
   try {
     const u = APP_STATE.currentUser;
@@ -309,8 +309,112 @@ function clearSavedLoginEmail() {
 }
 
 // ============================================================================
-// === [模組 4] 身分驗證、連錯 3 次封鎖 5 分鐘與 2FA 雙因子驗證 ===
+// === [模組 4] 身分驗證、忘記密碼、90 天強制改密、連錯 3 次鎖定與 2FA ===
 // ============================================================================
+function isPasswordExpired90Days(profile) {
+  if (!profile) return false;
+  const tsField = profile.passwordUpdatedAt || profile.createdAt;
+  if (!tsField) return false;
+
+  let baseMs = 0;
+  if (typeof tsField.toMillis === "function") {
+    baseMs = tsField.toMillis();
+  } else if (tsField.seconds) {
+    baseMs = Number(tsField.seconds) * 1000;
+  } else if (typeof tsField === "number") {
+    baseMs = tsField;
+  } else if (typeof tsField === "string") {
+    baseMs = new Date(tsField).getTime();
+  }
+
+  if (!baseMs || Number.isNaN(baseMs)) return false;
+  const ninetyDaysMs = PASSWORD_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  return (Date.now() - baseMs) >= ninetyDaysMs;
+}
+
+async function handleForgotPassword() {
+  const emailInput = document.getElementById("login-email");
+  let email = (emailInput?.value || "").trim().toLowerCase();
+
+  if (!email) {
+    const typed = prompt("請輸入要重設密碼的電子信箱（例如：name@taoyuan-airport.com）：");
+    if (!typed) return;
+    email = typed.trim().toLowerCase();
+    if (emailInput) emailInput.value = email;
+  }
+
+  if (!email || !email.includes("@")) {
+    alert("請輸入有效的電子信箱格式！");
+    return;
+  }
+
+  showLoader("正在寄送密碼重設信件...");
+  try {
+    await auth.sendPasswordResetEmail(email);
+    await writeAuditLog(
+      "AUTH",
+      "發送忘記密碼重設信",
+      email,
+      `已透過 Firebase 寄出密碼重設連結至 ${email}`,
+      { operatorEmail: email, resultStatus: "PASSWORD_RESET" }
+    );
+    hideLoader();
+    alert(`密碼重設信件已寄出至「${email}」，請至信箱（含垃圾郵件匣）點擊重設連結設定新密碼。`);
+  } catch (err) {
+    hideLoader();
+    alert("寄送重設信失敗：" + err.message);
+  }
+}
+
+async function handleForcePasswordChange(e) {
+  e.preventDefault();
+  const newPwd = document.getElementById("force-new-pwd").value;
+  const confirmPwd = document.getElementById("force-confirm-pwd").value;
+
+  if (newPwd !== confirmPwd) {
+    alert("兩次輸入的新密碼不一致，請重新確認！");
+    return;
+  }
+  const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
+  if (!pwdRegex.test(newPwd)) {
+    alert("新密碼強度不足！請設定至少 8 碼，且包含「大寫英文、小寫英文及數字」。");
+    return;
+  }
+
+  showLoader("正在更新密碼與 90 天定期更換紀錄...");
+  try {
+    await APP_STATE.currentUser.updatePassword(newPwd);
+    const nowTs = firebase.firestore.FieldValue.serverTimestamp();
+    await db.collection("users").doc(APP_STATE.currentUser.uid).update({
+      passwordUpdatedAt: nowTs
+    });
+    APP_STATE.userProfile.passwordUpdatedAt = Date.now();
+
+    await writeAuditLog(
+      "AUTH",
+      "完成每90天定期密碼變更",
+      APP_STATE.currentUser.uid,
+      "密碼已達 90 天更换期限，使用者完成強制變更密碼"
+    );
+
+    document.getElementById("force-new-pwd").value = "";
+    document.getElementById("force-confirm-pwd").value = "";
+    document.getElementById("view-force-pwd").classList.add("hidden");
+
+    await finishEnteringWorkspace(false);
+    hideLoader();
+    alert("密碼已成功更新！已為您重設 90 天更換週期，歡迎進入系統。");
+  } catch (err) {
+    hideLoader();
+    if (err.code === "auth/requires-recent-login") {
+      alert("安全性驗證逾時，請重新登入一次後再完成密碼變更。");
+      await handleLogout();
+    } else {
+      alert("更新密碼失敗：" + err.message);
+    }
+  }
+}
+
 function toggleAuthMode(mode) {
   const isLogin = mode === "login";
   document.getElementById("form-login").classList.toggle("hidden", !isLogin);
@@ -397,6 +501,7 @@ async function handleRegister(e) {
     }
 
     const cred = await auth.createUserWithEmailAndPassword(email, password);
+    const nowTs = firebase.firestore.FieldValue.serverTimestamp();
     await db.collection("users").doc(cred.user.uid).set({
       uid: cred.user.uid,
       email: email,
@@ -404,7 +509,8 @@ async function handleRegister(e) {
       dept: dept,
       role: role,
       status: initialStatus,
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      createdAt: nowTs,
+      passwordUpdatedAt: nowTs
     });
 
     await auth.signOut();
@@ -649,7 +755,7 @@ async function handleLogout() {
 }
 
 // ============================================================================
-// === [模組 5] 登入後工作區初始化、個人資料管理與權限路由 ===
+// === [模組 5] 登入後工作區初始化、90 天密碼期限檢查與權限路由 ===
 // ============================================================================
 function updateNavUserBadge() {
   const p = APP_STATE.userProfile;
@@ -669,6 +775,19 @@ function updateNavUserBadge() {
 }
 
 async function initAuthenticatedWorkspace(isRestoredSession = false) {
+  const p = APP_STATE.userProfile;
+
+  // 檢查是否已滿 90 天（三個月）須強制變更密碼
+  if (isPasswordExpired90Days(p)) {
+    document.getElementById("nav-user-panel").classList.add("hidden");
+    document.getElementById("view-force-pwd").classList.remove("hidden");
+    return;
+  }
+
+  await finishEnteringWorkspace(isRestoredSession);
+}
+
+async function finishEnteringWorkspace(isRestoredSession = false) {
   const p = APP_STATE.userProfile;
   const navPanel = document.getElementById("nav-user-panel");
   navPanel.classList.remove("hidden");
@@ -740,10 +859,16 @@ async function handleUpdateOwnProfile(e) {
   showLoader("正在更新個人資料...");
   try {
     const oldName = APP_STATE.userProfile.name;
-    await db.collection("users").doc(APP_STATE.currentUser.uid).update({
-      name: newName
-    });
+    const updatePayload = { name: newName };
+    if (newPwd) {
+      updatePayload.passwordUpdatedAt = firebase.firestore.FieldValue.serverTimestamp();
+    }
+
+    await db.collection("users").doc(APP_STATE.currentUser.uid).update(updatePayload);
     APP_STATE.userProfile.name = newName;
+    if (newPwd) {
+      APP_STATE.userProfile.passwordUpdatedAt = Date.now();
+    }
     updateNavUserBadge();
 
     if (newPwd) {
@@ -752,9 +877,9 @@ async function handleUpdateOwnProfile(e) {
 
     await writeAuditLog(
       "AUTH",
-      "修改個人資料",
+      newPwd ? "修改個人資料與密碼" : "修改個人資料",
       APP_STATE.currentUser.uid,
-      `姓名由「${oldName}」改為「${newName}」${newPwd ? "，並已變更登入密碼" : ""}`
+      `姓名由「${oldName}」改為「${newName}」${newPwd ? "，並已變更登入密碼（重設90天期限）" : ""}`
     );
 
     document.getElementById("prof-new-pwd").value = "";
@@ -2117,7 +2242,6 @@ function confirmImportAiEvents() {
   updateWordPageEstimate();
 }
 
-// --- 臨時通報事件新增與狀態流轉 ---
 function toggleCustomUnit() {
   const val = document.getElementById("evt-unit-select").value;
   document.getElementById("evt-unit-custom-wrap").classList.toggle("hidden", val !== "CUSTOM");
@@ -2235,7 +2359,6 @@ function deleteEvent(category, idx) {
   updateWordPageEstimate();
 }
 
-// --- 臨時通報事件現場照片上傳與預覽 ---
 async function handleEventPhotosUpload(event) {
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
@@ -3129,7 +3252,7 @@ function blobToBase64(blob) {
 }
 
 // ============================================================================
-// === [模組 10] 歷史月曆檢視（支援手機直式列表切換）、班表辨識與 ZIP 匯出 ===
+// === [模組 10] 歷史月曆檢視、班表辨識與 ZIP 匯出 ===
 // ============================================================================
 function toggleHistoryLayoutMode() {
   APP_STATE.historyLayoutMode = APP_STATE.historyLayoutMode === "calendar" ? "list" : "calendar";
@@ -3506,7 +3629,7 @@ async function handleRosterFileUpload(event) {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制（含鎖定名單查詢、一鍵解鎖、改值班人與開關） ===
+// === [模組 11] 管理員後台控制 ===
 // ============================================================================
 async function loadAdminDashboard() {
   showLoader("讀取使用者清單、鎖定狀態與系統設定...");
