@@ -40,16 +40,25 @@ select:disabled {
   border-color: #0284c7;
 }
 
-/* 月曆格子自適應高度 */
+/* 月曆格子自適應高度與手機直式友善樣式 */
 .calendar-cell {
-  min-height: 86px;
+  min-height: 92px;
 }
 
 @media (max-width: 640px) {
   .calendar-cell {
-    min-height: 74px;
-    padding: 4px;
+    min-height: 88px;
+    padding: 4px 3px;
   }
+}
+
+/* 隱藏橫向導覽捲軸但保留滑動能力 */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* 自訂捲軸美化 */
