@@ -36,7 +36,8 @@ let APP_STATE = {
   selectedBatchIds: new Set(),
   currentMonthExistingIds: [],
   currentMonthRosterMap: {},
-  auditLogsCache: []
+  auditLogsCache: [],
+  userNameByEmailMap: {}
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -111,7 +112,6 @@ function getNextCircleNumber(keysArray) {
   return CONFIG.CIRCLE_NUMBERS[nextIdx];
 }
 
-// 取得來源裝置與瀏覽器摘要指紋（供稽核分析與連錯 3 次來源封鎖使用）
 function getSourceFingerprint() {
   let devId = localStorage.getItem(STORAGE_KEY_DEVICE_ID);
   if (!devId) {
@@ -124,21 +124,24 @@ function getSourceFingerprint() {
   return `${devId}|${isMobile}|${platform}|${scr}`;
 }
 
-// 寫入操作稽核紀錄（含結果狀態、來源指紋與變更摘要，供每 5 分鐘 AI 分析）
+// 寫入操作稽核紀錄（支援已登入操作與未登入前驗證失敗/鎖定事件）
 async function writeAuditLog(category, actionLabel, targetId, detailText, extraMeta = {}) {
   try {
     const u = APP_STATE.currentUser;
     const p = APP_STATE.userProfile;
-    if (!u || !p) return;
 
     const now = new Date();
     const datePart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const opUid = extraMeta.operatorUid || u?.uid || "anonymous";
+    const opEmail = extraMeta.operatorEmail || p?.email || u?.email || "";
+    const opName = extraMeta.operatorName || p?.name || APP_STATE.userNameByEmailMap[opEmail] || opEmail || "未知人員";
+
     await db.collection("audit_logs").add({
-      operatorUid: u.uid,
-      operatorName: p.name || "",
-      operatorEmail: p.email || u.email || "",
-      operatorDept: p.dept || "",
-      operatorRole: p.role || "",
+      operatorUid: opUid,
+      operatorName: opName,
+      operatorEmail: opEmail,
+      operatorDept: extraMeta.operatorDept || p?.dept || "",
+      operatorRole: extraMeta.operatorRole || p?.role || "",
       category: category,
       actionLabel: actionLabel,
       targetId: targetId || "",
@@ -208,13 +211,11 @@ function fileToBase64Raw(file) {
   });
 }
 
-// 處理通知信內「一鍵解除鎖定」連結（?unlockToken=...）
 async function checkAndConsumeUnlockTokenFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const token = (params.get("unlockToken") || "").trim();
   if (!token) return;
 
-  // 清除網址列參數避免重複觸發
   const cleanUrl = window.location.origin + window.location.pathname + window.location.hash;
   window.history.replaceState({}, document.title, cleanUrl);
 
@@ -451,8 +452,24 @@ async function reportAuthFailure(email, sourceFingerprint, failType) {
       })
     });
     const data = await res.json();
+    const isLocked = !!data?.locked;
+    const statusTag = isLocked ? "LOCKED" : (failType === "驗證碼錯誤" ? "FAILED_2FA" : "FAILED_LOGIN");
+    await writeAuditLog(
+      "AUTH",
+      isLocked ? `連錯3次封鎖5分鐘(${failType})` : failType,
+      email || sourceFingerprint,
+      data?.message || `${failType}，請重新輸入。`,
+      { operatorEmail: email, resultStatus: statusTag }
+    );
     return data?.message || `${failType}，請重新輸入。`;
   } catch (_) {
+    await writeAuditLog(
+      "AUTH",
+      failType,
+      email || sourceFingerprint,
+      `${failType}，請重新輸入。`,
+      { operatorEmail: email, resultStatus: failType === "驗證碼錯誤" ? "FAILED_2FA" : "FAILED_LOGIN" }
+    );
     return `${failType}，請重新輸入。`;
   }
 }
@@ -495,6 +512,7 @@ async function handleLogin(e) {
   try {
     const lockMsg = await checkLockoutBeforeAuth(email, sourceFingerprint);
     if (lockMsg) {
+      await writeAuditLog("AUTH", "鎖定期間嘗試登入遭拒", email, lockMsg, { operatorEmail: email, resultStatus: "LOCKED" });
       hideLoader();
       alert(lockMsg);
       return;
@@ -520,6 +538,7 @@ async function handleLogin(e) {
 
     APP_STATE.currentUser = cred.user;
     APP_STATE.userProfile = profile;
+    APP_STATE.userNameByEmailMap[email] = profile.name || email;
 
     const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST);
     if (trustRaw) {
@@ -596,6 +615,14 @@ async function handleVerifyOTP(e) {
     hideLoader();
 
     if (!data.success) {
+      const st = data.resultStatus || (data.locked ? "LOCKED" : "FAILED_2FA");
+      await writeAuditLog(
+        "AUTH",
+        data.locked ? "連錯3次封鎖5分鐘(驗證碼錯誤)" : "驗證碼錯誤",
+        email,
+        data.message || "驗證碼錯誤或已過期",
+        { operatorEmail: email, resultStatus: st }
+      );
       alert("驗證失敗：" + (data.message || "驗證碼錯誤或已過期"));
       return;
     }
@@ -3479,10 +3506,10 @@ async function handleRosterFileUpload(event) {
 }
 
 // ============================================================================
-// === [模組 11] 管理員後台控制 ===
+// === [模組 11] 管理員後台控制（含鎖定名單查詢、一鍵解鎖、改值班人與開關） ===
 // ============================================================================
 async function loadAdminDashboard() {
-  showLoader("讀取使用者清單與系統設定...");
+  showLoader("讀取使用者清單、鎖定狀態與系統設定...");
   try {
     const sysSnap = await db.collection("settings").doc("global").get();
     document.getElementById("toggle-auto-approve").checked =
@@ -3527,6 +3554,10 @@ async function loadAdminDashboard() {
 
     usersSnap.forEach(doc => {
       const u = doc.data();
+      if (u.email) {
+        APP_STATE.userNameByEmailMap[u.email.toLowerCase()] = u.name || u.email;
+      }
+
       const statusBadge = u.status === "approved"
         ? `<span class="px-2 py-0.5 rounded-full text-xs bg-emerald-100 text-emerald-800 font-bold">已通過</span>`
         : (u.status === "pending"
@@ -3566,10 +3597,75 @@ async function loadAdminDashboard() {
       `;
       tbody.appendChild(tr);
     });
+
+    await loadActiveLockouts();
     hideLoader();
   } catch (err) {
     hideLoader();
     alert("載入管理後台失敗：" + err.message);
+  }
+}
+
+async function loadActiveLockouts() {
+  const container = document.getElementById("admin-active-lockouts-list");
+  if (!container) return;
+
+  try {
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({ action: "list_lockouts" })
+    });
+    const data = await res.json();
+    const lockouts = Array.isArray(data?.lockouts) ? data.lockouts : [];
+
+    if (lockouts.length === 0) {
+      container.innerHTML = `<p class="text-xs text-slate-500">目前無鎖定中的帳號</p>`;
+      return;
+    }
+
+    container.innerHTML = "";
+    lockouts.forEach(item => {
+      const em = (item.email || "").toLowerCase();
+      const staffName = APP_STATE.userNameByEmailMap[em] || "";
+      const displayPerson = staffName ? `${escapeHtml(staffName)}（${escapeHtml(em)}）` : escapeHtml(em);
+      const row = document.createElement("div");
+      row.className = "bg-white border border-rose-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs";
+      row.innerHTML = `
+        <div>
+          <span class="font-bold text-rose-800">${displayPerson}</span>
+          <span class="text-slate-600 ml-1">｜原因：${escapeHtml(item.reason || "連錯3次")}｜剩餘約 <strong>${Number(item.remainingSeconds || 0)}</strong> 秒</span>
+          ${item.sourceFingerprint ? `<div class="font-mono text-[11px] text-slate-400">來源：${escapeHtml(item.sourceFingerprint)}</div>` : ""}
+        </div>
+        <button type="button" onclick="unlockSpecificAccount('${escapeHtml(em)}')"
+          class="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg shrink-0">
+          <i class="fa-solid fa-lock-open mr-1"></i>一鍵解鎖
+        </button>
+      `;
+      container.appendChild(row);
+    });
+  } catch (err) {
+    console.warn("查詢鎖定名單失敗:", err);
+  }
+}
+
+async function unlockSpecificAccount(email) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail) return;
+
+  showLoader(`正在解除 ${cleanEmail} 的鎖定...`);
+  try {
+    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({ action: "clear_auth_lockout", email: cleanEmail })
+    });
+    const data = await res.json();
+    await writeAuditLog("EXPORT_ADMIN", "管理員一鍵解除帳號鎖定", cleanEmail, "由管理員於鎖定名單點擊一鍵解鎖");
+    await loadActiveLockouts();
+    hideLoader();
+    alert(data.message || `已解除 ${cleanEmail} 的鎖定狀態！`);
+  } catch (err) {
+    hideLoader();
+    alert("解除鎖定失敗：" + err.message);
   }
 }
 
@@ -3579,21 +3675,8 @@ async function adminManualUnlockAccount() {
     alert("請輸入要解除鎖定的帳號 Email！");
     return;
   }
-  showLoader("正在解除帳號鎖定...");
-  try {
-    const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
-      method: "POST",
-      body: JSON.stringify({ action: "clear_auth_lockout", email: email })
-    });
-    const data = await res.json();
-    await writeAuditLog("EXPORT_ADMIN", "管理員手動解除帳號鎖定", email, "由管理員於後台解除連錯 3 次封鎖");
-    hideLoader();
-    alert(data.message || `已解除 ${email} 的鎖定狀態！`);
-    document.getElementById("admin-unlock-email").value = "";
-  } catch (err) {
-    hideLoader();
-    alert("解除鎖定失敗：" + err.message);
-  }
+  await unlockSpecificAccount(email);
+  document.getElementById("admin-unlock-email").value = "";
 }
 
 async function updateAutoAuditNotifySetting() {
