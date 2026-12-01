@@ -821,9 +821,14 @@
         </div>
 
         <div class="bg-rose-50/60 border border-rose-200 rounded-xl p-4 space-y-3">
-          <div>
-            <h3 class="font-bold text-sm text-rose-950"><i class="fa-solid fa-unlock-keyhole mr-1.5 text-rose-700"></i>管理員手動解除「連錯 3 次封鎖」</h3>
-            <p class="text-xs text-rose-800 mt-0.5">若同仁未收到自救信件，管理員可在此直接解除帳號或來源鎖定。</p>
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-sm text-rose-950"><i class="fa-solid fa-unlock-keyhole mr-1.5 text-rose-700"></i>管理員解除「連錯 3 次封鎖」（5 分鐘）</h3>
+              <p class="text-xs text-rose-800 mt-0.5">可檢視目前被鎖定的同仁帳號，點擊「一鍵解鎖」或直接輸入 Email 解除。</p>
+            </div>
+            <button type="button" onclick="loadActiveLockouts()" class="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-bold rounded-lg shrink-0">
+              <i class="fa-solid fa-rotate mr-1"></i>重新整理
+            </button>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <input type="email" id="admin-unlock-email" placeholder="輸入被鎖定帳號 Email" class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs sm:text-sm border border-rose-300 rounded-lg bg-white" />
@@ -831,8 +836,11 @@
               <i class="fa-solid fa-lock-open mr-1"></i>立即解除鎖定
             </button>
           </div>
+          <!-- 目前鎖定中帳號名單 -->
+          <div id="admin-active-lockouts-list" class="space-y-1.5 pt-1">
+            <p class="text-xs text-slate-400">目前無鎖定中的帳號</p>
+          </div>
         </div>
-      </div>
 
       <!-- 全體同仁共用 Gemini API Key 設定 -->
       <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2.5">
