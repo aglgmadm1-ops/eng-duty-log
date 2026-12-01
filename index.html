@@ -26,7 +26,7 @@
     <p id="loader-text" class="text-sm font-medium tracking-wider">系統處理中，請稍候...</p>
   </div>
 
-  <!-- 頂部導覽列（手機直式單行滑動列，不擁擠換行失衡） -->
+  <!-- 頂部導覽列 -->
   <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
     <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
       <div class="flex items-center justify-between gap-2">
@@ -104,6 +104,15 @@
           <button type="button" id="btn-clear-saved-email" onclick="clearSavedLoginEmail()" class="hidden text-rose-500 hover:underline font-medium">
             清除記憶
           </button>
+        </div>
+
+        <!-- 資安稽核與個資使用聲明勾選 -->
+        <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+          <label class="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
+            <input type="checkbox" id="chk-privacy-consent" required class="mt-0.5 w-4 h-4 text-sky-600 rounded shrink-0" />
+            <span>我同意系統為維護值班紀錄與資安安全，記錄我的登入/操作歷程、來源裝置摘要與資料異動內容，供管理員稽核與 AI 異常偵測使用。</span>
+          </label>
+          <p class="text-[11px] text-slate-400 pl-6">密碼或驗證碼連續錯誤達 3 次將鎖定 5 分鐘，並寄送通知信提供一鍵解鎖。</p>
         </div>
 
         <button type="submit" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg shadow transition">
@@ -201,7 +210,6 @@
           </div>
         </div>
 
-        <!-- 狀態提示與匯出動作 -->
         <div class="flex flex-wrap items-center gap-2 border-t lg:border-t-0 pt-3 lg:pt-0">
           <span id="mode-indicator" class="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
             目前模式：唯讀瀏覽（請選擇日期與班別以開啟編輯）
@@ -215,7 +223,6 @@
         </div>
       </div>
 
-      <!-- A4 雙面列印分頁結構提示 -->
       <div class="mt-3 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs gap-2">
         <span class="text-slate-600">
           <i class="fa-solid fa-print mr-1 text-sky-600"></i>Word 匯出採標準粗外框版面：<strong>正面</strong>（接班例行檢核＋當班巡檢紀錄）／ <strong>背面</strong>（空側監造回報＋臨時通報事件＋雙列簽章欄）／ <strong>第 3～4 頁</strong>（現場照片 2 張並排）
@@ -238,7 +245,6 @@
             <p id="log-staff-lock-meta" class="text-xs text-slate-500 mt-1"></p>
           </div>
 
-          <!-- 儲存選項列（是否更新值班人＋是否封存鎖定＋儲存按鈕） -->
           <div id="save-options-bar" class="hidden flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl">
             <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none" title="預設不勾選，避免測試或調班時誤蓋排表人名；若為本人代班/調班值勤請勾選">
               <input type="checkbox" id="chk-update-staff-name" class="w-4 h-4 text-sky-600 rounded" />
@@ -274,7 +280,7 @@
                 <span class="text-xs font-bold text-amber-900 mr-1"><i class="fa-solid fa-highlighter mr-1"></i>檢核文字樣式（先反白選取文字再點擊）：</span>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('bold')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold">粗體</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('underline')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs underline">底線</button>
-                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2 py-0.5 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900">黃底標記</button>
+                <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', '#fef08a')" class="px-2.5 py-0.5 bg-yellow-200 hover:bg-yellow-300 border border-yellow-400 rounded text-xs font-bold text-slate-900">黃底標記</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('hiliteColor', 'transparent')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs text-slate-600">取消黃底</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#dc2626')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-rose-600">紅字</button>
                 <button type="button" onmousedown="event.preventDefault(); execRichCmd('foreColor', '#0284c7')" class="px-2 py-0.5 bg-white hover:bg-slate-100 border rounded text-xs font-bold text-sky-600">藍字</button>
@@ -749,15 +755,27 @@
       <div class="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-user-shield mr-2 text-amber-600"></i>系統管理員後台</h2>
-          <p class="text-xs text-slate-500 mt-1">管理帳號審核、手動改當班值班人、歷史修改測試開關、共用 AI 金鑰與通報單位。</p>
+          <p class="text-xs text-slate-500 mt-1">管理帳號審核、手動改當班值班人、歷史修改測試開關、AI 稽核通報開關與解除鎖定。</p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <!-- AI 每 5 分鐘自動稽核通報開關 -->
+          <div class="flex items-center gap-2.5 bg-purple-50 border border-purple-200 px-3 py-2 rounded-lg">
+            <div>
+              <p class="text-xs font-bold text-purple-950">AI 每 5 分鐘自動稽核通報</p>
+              <p class="text-[11px] text-purple-700">偵測過去 5 分鐘異常自動寄信管理員</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="toggle-auto-audit-notify" onchange="updateAutoAuditNotifySetting()" class="sr-only peer">
+              <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-700"></div>
+            </label>
+          </div>
+
           <!-- 測試階段開放修改歷史日誌開關 -->
-          <div class="flex items-center gap-3 bg-sky-50 border border-sky-200 px-3.5 py-2.5 rounded-lg">
+          <div class="flex items-center gap-2.5 bg-sky-50 border border-sky-200 px-3 py-2 rounded-lg">
             <div>
               <p class="text-xs font-bold text-sky-950">測試階段開放修改歷史日誌</p>
-              <p class="text-[11px] text-sky-700">開啟時全體同仁可自由修改歷史/封存班表；關閉後僅管理員可改</p>
+              <p class="text-[11px] text-sky-700">開啟時全體可改歷史/封存；關閉後僅管理員可改</p>
             </div>
             <label class="relative inline-flex items-center cursor-pointer">
               <input type="checkbox" id="toggle-allow-history-edit" onchange="updateHistoryEditSetting()" class="sr-only peer">
@@ -766,10 +784,10 @@
           </div>
 
           <!-- 工程處信箱臨時免審核開關 -->
-          <div class="flex items-center gap-3 bg-amber-50 border border-amber-200 px-3.5 py-2.5 rounded-lg">
+          <div class="flex items-center gap-2.5 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg">
             <div>
-              <p class="text-xs font-bold text-amber-900">工程處信箱臨時免審核開關</p>
-              <p class="text-[11px] text-amber-700">開啟時 @taoyuan-airport.com 自動通過；外部監造信箱仍須人工審核</p>
+              <p class="text-xs font-bold text-amber-900">工程處信箱臨時免審核</p>
+              <p class="text-[11px] text-amber-700">開啟時 @taoyuan-airport.com 自動通過</p>
             </div>
             <label class="relative inline-flex items-center cursor-pointer">
               <input type="checkbox" id="toggle-auto-approve" onchange="updateAutoApproveSetting()" class="sr-only peer">
@@ -779,25 +797,40 @@
         </div>
       </div>
 
-      <!-- 管理員手動修改當天值班人員姓名 -->
-      <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
-        <div>
-          <h3 class="font-bold text-sm text-emerald-950"><i class="fa-solid fa-user-check mr-1.5 text-emerald-700"></i>手動修改指定班別「值班人員姓名」（支援調班、代班或班表更正）</h3>
-          <p class="text-xs text-emerald-800 mt-0.5">選擇日期與日／夜班後輸入正確姓名，將同步更新「歷史月曆班表」與「該班日誌值班人」並寫入稽核紀錄。</p>
+      <!-- 管理員手動修改當天值班人員姓名 ＋ 解除帳號/來源鎖定 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 space-y-3">
+          <div>
+            <h3 class="font-bold text-sm text-emerald-950"><i class="fa-solid fa-user-check mr-1.5 text-emerald-700"></i>手動修改指定班別「值班人員姓名」</h3>
+            <p class="text-xs text-emerald-800 mt-0.5">支援調班、代班或班表更正，同步更新月曆班表與日誌值班人。</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="date" id="admin-roster-date" class="px-2.5 py-1.5 text-xs sm:text-sm border border-emerald-300 rounded-lg bg-white" />
+            <select id="admin-roster-shift" onchange="loadAdminRosterStaffPreview()" class="px-2.5 py-1.5 text-xs sm:text-sm border border-emerald-300 rounded-lg bg-white font-medium">
+              <option value="日班">日班</option>
+              <option value="夜班">夜班</option>
+            </select>
+            <button type="button" onclick="loadAdminRosterStaffPreview()" class="px-2.5 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-lg">
+              帶入現有名稱
+            </button>
+            <input type="text" id="admin-roster-staff-input" placeholder="輸入值班人員姓名" class="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs sm:text-sm border border-emerald-300 rounded-lg bg-white" />
+            <button type="button" onclick="adminSaveShiftStaffName()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm">
+              <i class="fa-solid fa-check mr-1"></i>更新當班值班人
+            </button>
+          </div>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <input type="date" id="admin-roster-date" class="px-3 py-1.5 text-sm border border-emerald-300 rounded-lg bg-white" />
-          <select id="admin-roster-shift" onchange="loadAdminRosterStaffPreview()" class="px-3 py-1.5 text-sm border border-emerald-300 rounded-lg bg-white font-medium">
-            <option value="日班">日班</option>
-            <option value="夜班">夜班</option>
-          </select>
-          <button type="button" onclick="loadAdminRosterStaffPreview()" class="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold rounded-lg">
-            帶入現有名稱
-          </button>
-          <input type="text" id="admin-roster-staff-input" placeholder="輸入值班人員姓名（例：蔡俊辰）" class="flex-1 min-w-[180px] px-3 py-1.5 text-sm border border-emerald-300 rounded-lg bg-white" />
-          <button type="button" onclick="adminSaveShiftStaffName()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm">
-            <i class="fa-solid fa-check mr-1"></i>更新當班值班人
-          </button>
+
+        <div class="bg-rose-50/60 border border-rose-200 rounded-xl p-4 space-y-3">
+          <div>
+            <h3 class="font-bold text-sm text-rose-950"><i class="fa-solid fa-unlock-keyhole mr-1.5 text-rose-700"></i>管理員手動解除「連錯 3 次封鎖」</h3>
+            <p class="text-xs text-rose-800 mt-0.5">若同仁未收到自救信件，管理員可在此直接解除帳號或來源鎖定。</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="email" id="admin-unlock-email" placeholder="輸入被鎖定帳號 Email" class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs sm:text-sm border border-rose-300 rounded-lg bg-white" />
+            <button type="button" onclick="adminManualUnlockAccount()" class="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg shadow-sm">
+              <i class="fa-solid fa-lock-open mr-1"></i>立即解除鎖定
+            </button>
+          </div>
         </div>
       </div>
 
@@ -866,7 +899,7 @@
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b pb-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900"><i class="fa-solid fa-shield-cat mr-2 text-purple-700"></i>系統操作稽核紀錄（僅限管理員）</h2>
-          <p class="text-xs text-slate-500 mt-1">完整追蹤所有使用者登入、日誌存檔、封存解鎖、班表與人員異動及匯出軌跡，支援 CSV 與 Word 報表匯出。</p>
+          <p class="text-xs text-slate-500 mt-1">追蹤登入、驗證失敗/鎖定、日誌存檔、封存解鎖、班表與人員異動及匯出軌跡，每 5 分鐘由 AI 自動分析異常並通報管理員。</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" onclick="exportAuditLogsCsv()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm">
@@ -878,7 +911,6 @@
         </div>
       </div>
 
-      <!-- 篩選列 -->
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-1">起始日期</label>
@@ -915,7 +947,6 @@
 
       <div id="audit-count-summary" class="text-xs text-slate-500 font-medium">共 0 筆稽核紀錄</div>
 
-      <!-- 稽核紀錄清單 -->
       <div class="overflow-x-auto border border-slate-200 rounded-xl">
         <table class="w-full text-left border-collapse text-xs sm:text-sm">
           <thead>
@@ -925,7 +956,7 @@
               <th class="p-3 whitespace-nowrap">科別 / 單位</th>
               <th class="p-3 whitespace-nowrap">類別</th>
               <th class="p-3 whitespace-nowrap">操作動作 / 對象</th>
-              <th class="p-3">詳細摘要</th>
+              <th class="p-3">詳細摘要 / 來源特徵</th>
             </tr>
           </thead>
           <tbody id="audit-logs-tbody" class="divide-y divide-slate-200"></tbody>
