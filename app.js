@@ -70,6 +70,24 @@ function getTodayStr() {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function getCurrentShiftInfo() {
+  const now = new Date();
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const dayStart = 8 * 60 + 30;   // 08:30
+  const nightStart = 20 * 60 + 30; // 20:30
+
+  if (mins >= dayStart && mins < nightStart) {
+    // 08:30 ~ 20:29 -> 當日 日班
+    return { date: getTodayStr(), shift: "日班" };
+  } else if (mins >= nightStart) {
+    // 20:30 ~ 23:59 -> 當日 夜班
+    return { date: getTodayStr(), shift: "夜班" };
+  } else {
+    // 00:00 ~ 08:29 -> 前一日 夜班（跨日夜班尚未交接）
+    return { date: getDaysAgoStr(1), shift: "夜班" };
+  }
+}
+
 function getDaysAgoStr(daysAgo) {
   const d = new Date();
   d.setDate(d.getDate() - daysAgo);
@@ -805,11 +823,15 @@ async function finishEnteringWorkspace(isRestoredSession = false) {
     await writeAuditLog("AUTH", "登入驗證通過", p.uid, `${p.dept} ${p.name} 完成 2FA 登入並同意稽核聲明`);
   }
 
-  const today = getTodayStr();
-  document.getElementById("select-shift-date").value = today;
-  document.getElementById("sup-date").value = today;
-  document.getElementById("admin-roster-date").value = today;
-  APP_STATE.currentDate = today;
+  const curShiftInfo = getCurrentShiftInfo();
+  document.getElementById("select-shift-date").value = curShiftInfo.date;
+  document.getElementById("select-shift-type").value = curShiftInfo.shift;
+  document.getElementById("sup-date").value = curShiftInfo.date;
+  document.getElementById("sup-shift").value = curShiftInfo.shift;
+  document.getElementById("admin-roster-date").value = curShiftInfo.date;
+  document.getElementById("admin-roster-shift").value = curShiftInfo.shift;
+  APP_STATE.currentDate = curShiftInfo.date;
+  APP_STATE.currentShift = curShiftInfo.shift;
 
   if (p.role === "supervisor") {
     document.getElementById("btn-nav-log").classList.add("hidden");
