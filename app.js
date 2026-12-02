@@ -1153,7 +1153,7 @@ function renderDutyLogA4Preview(logData) {
     <div class="mx-auto bg-white shadow-xl border border-slate-300" style="width:794px; max-width:100%; padding:28px 30px 22px 30px; font-family:'Microsoft JhengHei',sans-serif; color:#000;">
       <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
         <span>【第 1 面｜A4 正面預覽】</span>
-        <span>實際匯出為標準公文 2.25pt 粗外框格式</span>
+        <span>實際匯出為標準 2.25pt 粗外框格式</span>
       </div>
       <h2 style="text-align:center; font-size:18.5px; font-weight:bold; margin-bottom:8px;">
         桃園國際機場公司工程處值班日誌 (${formatROCDate(logData.date)}${escapeHtml(logData.shift)})
