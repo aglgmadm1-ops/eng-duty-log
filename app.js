@@ -1060,76 +1060,225 @@ function canUserEditThisLog(logData) {
 }
 
 function updateWordPageEstimate() {
-  const badge = document.getElementById("word-page-estimate");
-  if (!badge || !APP_STATE.currentLogData) return;
+  // 已改為擬真 A4 預覽視窗檢視，保留空函式相容既有事件綁定
+}
 
-  const d = APP_STATE.currentLogData;
-  const WORD_LINE_UNITS = 102;
+function openDutyLogPreviewModal() {
+  if (!APP_STATE.currentLogData) {
+    alert("請先載入值班日誌！");
+    return;
+  }
+  renderDutyLogA4Preview(APP_STATE.currentLogData);
+  const modal = document.getElementById("modal-log-preview");
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
 
-  const countWrappedLines = (textStr) => {
-    if (!textStr || !textStr.trim()) return 1;
-    return textStr.split(/\r?\n/).reduce((sum, line) => {
-      const units = getVisualTextWidth(line);
-      return sum + Math.max(1, Math.ceil(units / WORD_LINE_UNITS));
-    }, 0);
-  };
+function closeDutyLogPreviewModal() {
+  const modal = document.getElementById("modal-log-preview");
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+}
 
-  // 第 1 面：接班例行檢核 + 鑰匙表與備註 + 常駐交接事項 + 當班巡檢紀錄
-  const chkLines = (d.checklist || []).length * 1.35;
-  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.35 + 2.5;
-  const handoverDiv = document.createElement("div");
-  handoverDiv.innerHTML = d.handoverHtml || "";
-  const handoverLines = countWrappedLines(handoverDiv.innerText || handoverDiv.textContent || "");
-  const patrolLines = 13.5;
-  const p1Total = chkLines + keyLines + handoverLines + patrolLines;
-  const p1Pages = p1Total > 46 ? 2 : 1;
+function renderDutyLogA4Preview(logData) {
+  const body = document.getElementById("modal-log-preview-body");
+  if (!body || !logData) return;
 
-  // 第 2 面：空側監造回報 + 臨時通報事件 + 雙列簽章欄（精準貼合實際 Word 換頁臨界點）
-  const civilRawLines = (d.supervisorReport?.civil || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
-  const powerRawLines = (d.supervisorReport?.power || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
+  // --- 第 1 頁：A4 正面 ---
+  const checklistHtml = (logData.checklist || []).map(item => {
+    const box = item.checked ? "■" : "□";
+    const lblHtml = item.labelHtml || escapeHtml(item.label || "");
+    const noteHtml = item.note
+      ? ` <span style="background:#fef08a; padding:0 4px; font-weight:bold;">${escapeHtml(item.note)}</span>`
+      : "";
+    return `<div style="font-size:14.5px; font-weight:700; line-height:1.5; margin-bottom:3px;">${box} ${lblHtml}${noteHtml}</div>`;
+  }).join("");
 
-  const civilWrapped = (civilRawLines.length ? civilRawLines : ["無"]).reduce((acc, l) => acc + countWrappedLines(l), 0);
-  const powerWrapped = (powerRawLines.length ? powerRawLines : ["無"]).reduce((acc, l) => acc + countWrappedLines(l), 0);
+  const keys = logData.keys || [];
+  let keyTableRowsHtml = "";
+  for (let i = 0; i < keys.length; i += 4) {
+    let tds = "";
+    for (let j = 0; j < 4; j++) {
+      const k = keys[i + j];
+      const mark = k ? (k.status === "OK" ? "✓" : "✗") : "";
+      const markColor = k && k.status !== "OK" ? "#dc2626" : "#000000";
+      tds += `
+        <td style="border:1px solid #000; padding:4px 6px; width:19%; font-size:13px;">${k ? escapeHtml(k.name) : ""}</td>
+        <td style="border:1px solid #000; padding:4px 2px; width:6%; text-align:center; font-weight:bold; font-size:13.5px; color:${markColor};">${mark}</td>
+      `;
+    }
+    keyTableRowsHtml += `<tr>${tds}</tr>`;
+  }
+  const keyRemarkHtml = logData.keyRemark
+    ? `<span style="background:#fef08a; padding:0 4px;">${escapeHtml(logData.keyRemark)}</span>`
+    : "無";
+  keyTableRowsHtml += `
+    <tr>
+      <td colspan="8" style="border:1px solid #000; padding:5px 8px; font-size:13px; line-height:1.45;">
+        <div>✓：數量正確。✗：數量有缺，請於備註說明(為鑰匙編號)；</div>
+        <div><strong>備註：</strong>${keyRemarkHtml}</div>
+      </td>
+    </tr>
+  `;
 
-  const closedArr = d.events?.closed?.length ? d.events.closed : [{ text: "無" }];
-  const openArr = d.events?.open?.length ? d.events.open : [{ text: "無" }];
-  const closedWrapped = closedArr.reduce((acc, e) => acc + countWrappedLines(e.text), 0);
-  const openWrapped = openArr.reduce((acc, e) => acc + countWrappedLines(e.text), 0);
+  const handoverHtml = logData.handoverHtml || CONFIG.DEFAULT_HANDOVER_HTML;
+  const patrolSub = logData.patrolSubtitle || CONFIG.DEFAULT_PATROL_SUBTITLE;
+  const defaultSlots = logData.shift === "日班"
+    ? ["0830~1230", "1230~1630", "1630~2030"]
+    : ["2030~0030", "0030~0430", "0430~0830"];
 
-  // 每段段落前後間距約 0.12 行 + 固定標題與簽章欄 8.2 行，單面容量上限 48.0 行
-  const p2ParagraphCount = Math.max(1, civilRawLines.length) + Math.max(1, powerRawLines.length) + closedArr.length + openArr.length;
-  const p2TextTotal = civilWrapped + powerWrapped + closedWrapped + openWrapped + (p2ParagraphCount * 0.12) + 8.2;
-  const p2Pages = p2TextTotal > 48.0 ? 2 : 1;
+  const patrolRowsHtml = (logData.patrol || []).map((p, idx) => {
+    const slotLabel = p.timeSlot || defaultSlots[idx] || "";
+    const taxiwayVal = (p.taxiway || "").trim();
+    const otherVal = (p.other || "").trim();
+    const hasTaxiway = taxiwayVal.length > 0 && taxiwayVal !== "無";
+    const hasOther = otherVal.length > 0 && otherVal !== "無";
 
-  const photos = d.eventPhotos || [];
-  let photoPages = 0;
+    return `
+      <tr>
+        <td style="border:1px solid #000; padding:6px; text-align:center; font-weight:bold; font-size:13.5px; width:22%;">${escapeHtml(slotLabel)}</td>
+        <td style="border:1px solid #000; padding:6px 10px; font-size:13.5px; line-height:1.5; width:58%;">
+          <div>${p.rwy05L ? "■" : "□"}跑道：05L/23R &nbsp;&nbsp;&nbsp;&nbsp; ${p.rwy05R ? "■" : "□"}跑道：05R/23L</div>
+          <div>${hasTaxiway ? "■" : "□"}滑行道：${escapeHtml(taxiwayVal)}</div>
+          <div>${hasOther ? "■" : "□"}其他：${escapeHtml(otherVal)}</div>
+        </td>
+        <td style="border:1px solid #000; padding:6px; text-align:center; font-size:13.5px; width:20%;">
+          ${p.result === "正常" ? "■" : "□"}正常 &nbsp;&nbsp; ${p.result === "異常" ? "■" : "□"}異常
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  const page1Html = `
+    <div class="mx-auto bg-white shadow-xl border border-slate-300" style="width:794px; max-width:100%; padding:28px 30px 22px 30px; font-family:'Microsoft JhengHei',sans-serif; color:#000;">
+      <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+        <span>【第 1 面｜A4 正面預覽】</span>
+        <span>實際匯出為標準公文 2.25pt 粗外框格式</span>
+      </div>
+      <h2 style="text-align:center; font-size:18.5px; font-weight:bold; margin-bottom:8px;">
+        桃園國際機場公司工程處值班日誌 (${formatROCDate(logData.date)}${escapeHtml(logData.shift)})
+      </h2>
+      <div style="border:2.5px solid #000;">
+        <div style="padding:8px 12px 6px 12px;">
+          <div style="font-size:15px; font-weight:bold; margin-bottom:6px;">接班例行檢核：</div>
+          ${checklistHtml}
+          <table style="width:100%; border-collapse:collapse; margin-top:8px;">
+            ${keyTableRowsHtml}
+          </table>
+        </div>
+        <div style="padding:4px 12px 10px 12px; border-bottom:1px solid #000; font-size:13.5px; line-height:1.5;">
+          ${handoverHtml}
+        </div>
+        <div style="padding:8px 12px 10px 12px;">
+          <div style="margin-bottom:6px;">
+            <span style="font-size:15px; font-weight:bold;">當班巡檢紀錄</span>
+            <span style="font-size:13px;">${escapeHtml(patrolSub)}：</span>
+          </div>
+          <table style="width:100%; border-collapse:collapse;">
+            <tr>
+              <th style="border:1px solid #000; padding:5px; text-align:center; font-size:13.5px; width:22%;">巡檢時間</th>
+              <th style="border:1px solid #000; padding:5px; text-align:center; font-size:13.5px; width:58%;">巡檢區域</th>
+              <th style="border:1px solid #000; padding:5px; text-align:center; font-size:13.5px; width:20%;">巡檢結果</th>
+            </tr>
+            ${patrolRowsHtml}
+            <tr>
+              <td style="border:1px solid #000; padding:6px; text-align:center; font-weight:bold; font-size:13.5px;">異常說明</td>
+              <td colspan="2" style="border:1px solid #000; padding:6px 10px; font-size:13.5px;">${escapeHtml(logData.patrolAbnormalNote || "無")}</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+      <div style="text-align:right; font-size:12px; margin-top:6px;">(雙面列印)</div>
+    </div>
+  `;
+
+  // --- 第 2 頁：A4 背面 ---
+  const civilLines = (logData.supervisorReport?.civil || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
+  const powerLines = (logData.supervisorReport?.power || "無").split(/\r?\n/).filter(l => l.trim().length > 0);
+  const civilHtml = (civilLines.length ? civilLines : ["無"]).map(l => `<div style="font-size:13.5px; line-height:1.45;">${escapeHtml(l)}</div>`).join("");
+  const powerHtml = (powerLines.length ? powerLines : ["無"]).map(l => `<div style="font-size:13.5px; line-height:1.45;">${escapeHtml(l)}</div>`).join("");
+
+  const closedArr = logData.events?.closed || [];
+  const openArr = logData.events?.open || [];
+  const closedHtml = closedArr.length
+    ? closedArr.map((e, i) => `<div style="font-size:13.5px; line-height:1.45;">${i + 1}. ${escapeHtml(e.text)}</div>`).join("")
+    : `<div style="font-size:13.5px; line-height:1.45;">無</div>`;
+  const openHtml = openArr.length
+    ? openArr.map((e, i) => `<div style="font-size:13.5px; line-height:1.45;">${i + 1}. ${escapeHtml(e.text)}</div>`).join("")
+    : `<div style="font-size:13.5px; line-height:1.45;">無</div>`;
+
+  const page2Html = `
+    <div class="mx-auto bg-white shadow-xl border border-slate-300" style="width:794px; max-width:100%; padding:28px 30px 22px 30px; font-family:'Microsoft JhengHei',sans-serif; color:#000;">
+      <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+        <span>【第 2 面｜A4 背面預覽】</span>
+        <span>請確認下方「值班人員／接班人員」簽章欄是否仍在第 2 面內</span>
+      </div>
+      <div style="border:2.5px solid #000;">
+        <div style="padding:8px 12px 10px 12px; border-bottom:1px solid #000;">
+          <div style="font-size:15px; font-weight:bold; margin-bottom:6px;">空側監造單位例行回報：(每日0730L及1930L，土木3號及動力10號回報)</div>
+          <div style="font-size:13.5px; font-weight:bold; text-decoration:underline; margin-bottom:2px;">土木3號：</div>
+          ${civilHtml}
+          <div style="font-size:13.5px; font-weight:bold; text-decoration:underline; margin-top:8px; margin-bottom:2px;">動力10號：</div>
+          ${powerHtml}
+        </div>
+        <div style="padding:8px 12px 10px 12px; border-bottom:1px solid #000;">
+          <div style="font-size:15px; font-weight:bold; margin-bottom:6px;">臨時通報事件：(含系統告警、各單位通報、臨時發佈NOTAM、配合飛測等)</div>
+          <div style="font-size:13.5px; font-weight:bold; margin-bottom:2px;">已結案：</div>
+          ${closedHtml}
+          <div style="font-size:13.5px; font-weight:bold; margin-top:8px; margin-bottom:2px;">未結案：</div>
+          ${openHtml}
+        </div>
+        <table style="width:100%; border-collapse:collapse;">
+          <tr>
+            <th style="border-right:1px solid #000; border-bottom:1px solid #000; padding:8px; text-align:center; font-size:15px; width:50%;">值班人員</th>
+            <th style="border-bottom:1px solid #000; padding:8px; text-align:center; font-size:15px; width:50%;">接班人員</th>
+          </tr>
+          <tr>
+            <td style="border-right:1px solid #000; height:84px; text-align:center; color:#94a3b8; font-size:12px;">（蓋職章區）</td>
+            <td style="height:84px; text-align:center; color:#94a3b8; font-size:12px;">（蓋職章區）</td>
+          </tr>
+        </table>
+      </div>
+      <div style="text-align:right; font-size:12px; margin-top:6px;">(雙面列印)</div>
+    </div>
+  `;
+
+  // --- 第 3 頁起：現場照片預覽（若有） ---
+  const photos = logData.eventPhotos || [];
+  let page3Html = "";
   if (photos.length > 0) {
-    const targetPhotoW = 265;
-    let totalPhotoHeightPt = 30;
+    let rowsHtml = "";
     for (let i = 0; i < photos.length; i += 2) {
       const p1 = photos[i];
       const p2 = photos[i + 1];
-      const h1 = p1 ? Math.round((p1.height / p1.width) * targetPhotoW) + (p1.caption ? 20 : 6) : 0;
-      const h2 = p2 ? Math.round((p2.height / p2.width) * targetPhotoW) + (p2.caption ? 20 : 6) : 0;
-      totalPhotoHeightPt += Math.max(h1, h2);
+      rowsHtml += `
+        <tr>
+          <td style="width:50%; padding:8px; text-align:center; vertical-align:top;">
+            ${p1 ? `<img src="${p1.dataUrl}" style="max-width:100%; max-height:240px; border:1px solid #cbd5e1; margin:0 auto;" />${p1.caption ? `<div style="font-size:12.5px; font-weight:bold; margin-top:4px;">${escapeHtml(p1.caption)}</div>` : ""}` : ""}
+          </td>
+          <td style="width:50%; padding:8px; text-align:center; vertical-align:top;">
+            ${p2 ? `<img src="${p2.dataUrl}" style="max-width:100%; max-height:240px; border:1px solid #cbd5e1; margin:0 auto;" />${p2.caption ? `<div style="font-size:12.5px; font-weight:bold; margin-top:4px;">${escapeHtml(p2.caption)}</div>` : ""}` : ""}
+          </td>
+        </tr>
+      `;
     }
-    photoPages = Math.max(1, Math.ceil(totalPhotoHeightPt / 740));
+
+    page3Html = `
+      <div class="mx-auto bg-white shadow-xl border border-slate-300" style="width:794px; max-width:100%; padding:28px 30px 22px 30px; font-family:'Microsoft JhengHei',sans-serif; color:#000;">
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+          <span>【第 3 頁起｜現場處理照片紀錄預覽（共 ${photos.length} 張）】</span>
+          <span>每列 2 張大圖並排</span>
+        </div>
+        <div style="border:2.5px solid #000; padding:10px;">
+          <div style="font-size:15px; font-weight:bold; margin-bottom:8px;">現場處理照片紀錄：</div>
+          <table style="width:100%; border-collapse:collapse;">${rowsHtml}</table>
+        </div>
+        <div style="text-align:right; font-size:12px; margin-top:6px;">(雙面列印)</div>
+      </div>
+    `;
   }
 
-  const textPages = p1Pages + p2Pages;
-  const totalPages = textPages + photoPages;
-
-  if (totalPages <= 2) {
-    badge.className = "font-bold text-blue-600";
-    badge.innerText = `預估匯出 Word：${totalPages} 面（符合雙面一張 A4）`;
-  } else {
-    badge.className = "font-bold text-rose-600";
-    const overflowLines = Math.max(1, Math.ceil(p2TextTotal - 48.0));
-    const detailNote = photoPages > 0
-      ? `本文 ${textPages} 面（簽名欄溢出至第 ${textPages + 1} 面）＋ 照片 ${photoPages} 面`
-      : `簽名欄/內容溢出至第 3 面（約超出 ${overflowLines} 行），建議點擊一鍵排版或精簡文字`;
-    badge.innerText = `預估匯出 Word：${totalPages} 面（${detailNote}）`;
-  }
+  body.innerHTML = page1Html + page2Html + page3Html;
 }
 
 async function viewCurrentReadonly() {
