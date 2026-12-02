@@ -1074,23 +1074,46 @@ function updateWordPageEstimate() {
     }, 0);
   };
 
-  const chkLines = (d.checklist || []).length * 1.35;
-  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.35 + 2.5;
+  // 第 1 面：接班例行檢核 + 鑰匙表與備註 + 常駐交接事項 + 當班巡檢紀錄（含標題列與異常說明列）
+  const chkLines = (d.checklist || []).length * 1.45;
+  const keyLines = Math.ceil(((d.keys || []).length || 1) / 4) * 1.45 + 3.2;
+
   const handoverDiv = document.createElement("div");
   handoverDiv.innerHTML = d.handoverHtml || "";
-  const handoverLines = countWrappedLines(handoverDiv.innerText || handoverDiv.textContent || "");
-  const patrolLines = 13.5;
-  const p1Total = chkLines + keyLines + handoverLines + patrolLines;
-  const p1Pages = p1Total > 45 ? 2 : 1;
+  const handoverBlocks = Array.from(handoverDiv.querySelectorAll("div, p, li"));
+  let handoverLines = 0;
+  if (handoverBlocks.length > 0) {
+    handoverBlocks.forEach(blk => {
+      if (blk.querySelector("div, p, li")) return;
+      const bText = blk.innerText || blk.textContent || "";
+      handoverLines += countWrappedLines(bText) + 0.25;
+    });
+  } else {
+    handoverLines = countWrappedLines(handoverDiv.innerText || handoverDiv.textContent || "");
+  }
 
-  const civilLines = countWrappedLines(d.supervisorReport?.civil || "無") + 1.2;
-  const powerLines = countWrappedLines(d.supervisorReport?.power || "無") + 1.4;
-  const closedLines = (d.events?.closed?.length ? d.events.closed : [{ text: "無" }])
-    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.3;
-  const openLines = (d.events?.open?.length ? d.events.open : [{ text: "無" }])
-    .reduce((acc, e) => acc + countWrappedLines(e.text), 0) + 1.3;
-  const p2TextTotal = civilLines + powerLines + closedLines + openLines;
-  const p2Pages = p2TextTotal > 48 ? 2 : 1;
+  const patrolLines = 15.5;
+  const p1Total = chkLines + keyLines + handoverLines + patrolLines;
+  const p1Pages = p1Total > 46 ? 2 : 1;
+
+  // 第 2 面：空側監造回報（土木3號 + 動力10號）+ 臨時通報事件 + 雙列簽章欄（約佔 7.5 行高度）
+  const civilLines = (d.supervisorReport?.civil || "無")
+    .split(/\r?\n/).filter(l => l.trim().length > 0)
+    .reduce((acc, l) => acc + countWrappedLines(l) + 0.25, 0) + 2.2;
+
+  const powerLines = (d.supervisorReport?.power || "無")
+    .split(/\r?\n/).filter(l => l.trim().length > 0)
+    .reduce((acc, l) => acc + countWrappedLines(l) + 0.25, 0) + 2.5;
+
+  const closedItems = d.events?.closed?.length ? d.events.closed : [{ text: "無" }];
+  const closedLines = closedItems.reduce((acc, e) => acc + countWrappedLines(e.text) + 0.35, 0) + 1.6;
+
+  const openItems = d.events?.open?.length ? d.events.open : [{ text: "無" }];
+  const openLines = openItems.reduce((acc, e) => acc + countWrappedLines(e.text) + 0.35, 0) + 1.6;
+
+  const signatureBlockLines = 8.0;
+  const p2TextTotal = civilLines + powerLines + closedLines + openLines + signatureBlockLines;
+  const p2Pages = p2TextTotal > 50 ? 2 : 1;
 
   const photos = d.eventPhotos || [];
   let photoPages = 0;
@@ -1115,10 +1138,10 @@ function updateWordPageEstimate() {
     badge.innerText = `預估匯出 Word：${totalPages} 面（符合雙面一張 A4）`;
   } else {
     badge.className = "font-bold text-rose-600";
-    const overflowLines = Math.max(0, Math.ceil(p2TextTotal - 48));
+    const overflowLines = Math.max(1, Math.ceil(p2TextTotal - 50));
     const detailNote = photoPages > 0
-      ? `本文 ${textPages} 面 ＋ 照片 ${photoPages} 面`
-      : `第 2 面約超出 ${overflowLines} 行，建議點擊一鍵排版或精簡文字`;
+      ? `本文 ${textPages} 面（簽名欄溢出至第 ${textPages + 1} 面）＋ 照片 ${photoPages} 面`
+      : `簽名欄/內容溢出至第 3 面（約超出 ${overflowLines} 行），建議點擊一鍵排版或精簡文字`;
     badge.innerText = `預估匯出 Word：${totalPages} 面（${detailNote}）`;
   }
 }
