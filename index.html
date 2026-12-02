@@ -248,11 +248,8 @@
           <span id="mode-indicator" class="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
             目前模式：唯讀瀏覽（請選擇日期與班別以開啟編輯）
           </span>
-          <button onclick="exportSingleWord('download')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg transition">
-            <i class="fa-solid fa-file-word mr-1"></i>匯出 Word（A4 雙面）
-          </button>
-          <button onclick="exportSingleWord('email')" class="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg transition">
-            <i class="fa-solid fa-envelope mr-1"></i>寄至信箱
+          <button onclick="openDutyLogPreviewModal()" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
+            <i class="fa-solid fa-eye mr-1"></i>預覽日誌（匯出 / 寄信）
           </button>
         </div>
       </div>
@@ -262,8 +259,7 @@
           <i class="fa-solid fa-print mr-1 text-sky-600"></i>Word 匯出採標準粗外框版面：<strong>正面</strong>（接班例行檢核＋當班巡檢紀錄）／ <strong>背面</strong>（空側監造回報＋臨時通報事件＋雙列簽章欄）／ <strong>第 3～4 頁</strong>（現場照片 2 張並排）
         </span>
         <div class="flex items-center gap-3">
-          <span id="word-page-estimate" class="font-bold text-blue-600">預估匯出 Word：2 面（符合雙面一張 A4）</span>
-          <span id="page-capacity-text" class="font-mono font-bold text-emerald-700">雙面列印配置就緒</span>
+          <span id="page-capacity-text" class="font-mono font-bold text-emerald-700">請點擊「預覽日誌」檢視擬真 A4 版面後再匯出或寄信</span>
         </div>
       </div>
     </section>
@@ -1102,6 +1098,33 @@
     </section>
 
   </main>
+
+  <!-- ==================== [擬真 A4 預覽視窗] 值班日誌匯出/寄信前檢視 ==================== -->
+  <div id="modal-log-preview" class="fixed inset-0 bg-slate-900/75 backdrop-blur-xs z-40 hidden flex-col">
+    <!-- 頂部固定操作列 -->
+    <div class="bg-slate-900 text-white px-4 py-3 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2 shrink-0 shadow-md">
+      <div class="flex items-center gap-2.5">
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-600 text-white">
+          <i class="fa-solid fa-file-word mr-1"></i>擬真 A4 公文粗外框預覽
+        </span>
+        <span class="text-xs text-slate-300 hidden sm:inline">請檢視正面、背面（含底部簽章欄）及現場照片排版是否符合需求，確認後直接點擊右側按鈕匯出或寄出</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="closeDutyLogPreviewModal()" class="px-3.5 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs sm:text-sm font-bold rounded-lg transition">
+          <i class="fa-solid fa-arrow-left mr-1"></i>返回繼續修改
+        </button>
+        <button type="button" onclick="exportSingleWord('download')" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold rounded-lg shadow transition">
+          <i class="fa-solid fa-download mr-1"></i>確認無誤，下載 Word (.docx)
+        </button>
+        <button type="button" onclick="exportSingleWord('email')" class="px-4 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs sm:text-sm font-bold rounded-lg shadow transition">
+          <i class="fa-solid fa-envelope mr-1"></i>確認無誤，寄至個人信箱
+        </button>
+      </div>
+    </div>
+
+    <!-- 可捲動 A4 模擬紙張區 -->
+    <div id="modal-log-preview-body" class="flex-1 overflow-y-auto p-3 sm:p-6 space-y-6"></div>
+  </div>
 
   <footer class="bg-slate-900 text-slate-400 text-xs text-center py-3 mt-8">
     桃園國際機場股份有限公司 工程處值班日誌填報系統
