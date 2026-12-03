@@ -219,6 +219,59 @@
       </form>
     </section>
 
+    <!-- ==================== [區塊 C-0] 桃園機場即時氣象與逐時切換列（每分鐘自動刷新） ==================== -->
+    <section id="airport-weather-bar" class="hidden bg-slate-900 text-white rounded-xl shadow-sm border border-slate-700 p-3.5 sm:p-4 mb-4">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center justify-center w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 text-sky-300 shrink-0">
+            <i id="weather-main-icon" class="fa-solid fa-wind text-lg"></i>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold px-2 py-0.5 rounded bg-sky-600/80 text-white">桃園機場 RCTP</span>
+              <span id="weather-wind-dir-zh" class="text-sm sm:text-base font-extrabold text-white">載入中...</span>
+              <span id="weather-temp-range" class="text-xs sm:text-sm text-slate-300 font-mono">高: --° 低: --°</span>
+              <span id="weather-precip-summary" class="text-xs sm:text-sm text-sky-300 font-mono">降雨機率: --%</span>
+            </div>
+            <p id="weather-refresh-meta" class="text-[11px] text-slate-400 mt-0.5 font-mono">
+              Open-Meteo 即時資料｜每 60 秒自動刷新
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+          <!-- 溫度 / 降雨機率 / 風速 切換按鈕 -->
+          <div class="inline-flex bg-slate-800 border border-slate-700 rounded-lg p-0.5 text-xs font-bold">
+            <button type="button" id="btn-weather-metric-temp" onclick="setWeatherMetric('temp')"
+              class="px-3 py-1 rounded-md text-slate-300 hover:text-white transition">
+              溫度
+            </button>
+            <button type="button" id="btn-weather-metric-precip" onclick="setWeatherMetric('precip')"
+              class="px-3 py-1 rounded-md text-slate-300 hover:text-white transition">
+              降雨機率
+            </button>
+            <button type="button" id="btn-weather-metric-wind" onclick="setWeatherMetric('wind')"
+              class="px-3 py-1 rounded-md bg-sky-600 text-white transition">
+              風速
+            </button>
+          </div>
+
+          <button type="button" onclick="fetchAirportWeather(true)"
+            class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 rounded-lg text-xs font-bold transition"
+            title="立即刷新氣象資料">
+            <i id="btn-weather-refresh-icon" class="fa-solid fa-rotate"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- 逐時卡片列 -->
+      <div id="weather-hourly-grid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 pt-3">
+        <div class="bg-slate-800/70 border border-slate-700/80 rounded-lg p-2.5 text-center text-xs text-slate-400 col-span-2 sm:col-span-4 lg:col-span-8">
+          正在取得桃園機場即時氣象與逐時預報...
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== [區塊 C] 班別選擇與狀態列 (工程處人員) ==================== -->
     <section id="shift-selector-bar" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-4 mb-6">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
