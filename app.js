@@ -40,7 +40,10 @@ let APP_STATE = {
   auditLogsCache: [],
   userNameByEmailMap: {},
   approvedAdminsCache: [],
-  currentManualAuditReport: null
+  currentManualAuditReport: null,
+  weatherMetric: "wind",
+  weatherData: null,
+  weatherTimerId: null
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -768,6 +771,7 @@ async function handleVerifyOTP(e) {
 }
 
 async function handleLogout() {
+  stopAirportWeatherAutoRefresh();
   await writeAuditLog("AUTH", "系統登出", APP_STATE.currentUser?.uid || "", "使用者主動登出系統");
   sessionStorage.removeItem(SESSION_KEY_2FA_TRUST);
   await auth.signOut();
@@ -845,6 +849,8 @@ async function finishEnteringWorkspace(isRestoredSession = false) {
     switchMainTab("log");
     await viewCurrentReadonly();
   }
+
+  startAirportWeatherAutoRefresh();
 }
 
 function loadOwnProfileForm() {
@@ -5134,4 +5140,197 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+// ============================================================================
+// === [模組 13] 桃園機場即時氣象（Open-Meteo）與每分鐘自動刷新 ===
+// ============================================================================
+const RCTP_LAT = 25.0777;
+const RCTP_LON = 121.2328;
+const WEATHER_REFRESH_MS = 60 * 1000; // 每 1 分鐘自動刷新
+
+function windDegToCardinal8(deg) {
+  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  const norm = ((Number(deg) % 360) + 360) % 360;
+  return dirs[Math.round(norm / 45) % 8];
+}
+
+function windDegToChineseName(deg) {
+  const names = ["北風", "東北風", "東風", "東南風", "南風", "西南風", "西風", "西北風"];
+  const norm = ((Number(deg) % 360) + 360) % 360;
+  return names[Math.round(norm / 45) % 8];
+}
+
+function startAirportWeatherAutoRefresh() {
+  const bar = document.getElementById("airport-weather-bar");
+  if (!bar) return;
+  bar.classList.remove("hidden");
+
+  if (APP_STATE.weatherTimerId) {
+    clearInterval(APP_STATE.weatherTimerId);
+    APP_STATE.weatherTimerId = null;
+  }
+
+  fetchAirportWeather(false);
+  APP_STATE.weatherTimerId = setInterval(() => {
+    fetchAirportWeather(false);
+  }, WEATHER_REFRESH_MS);
+}
+
+function stopAirportWeatherAutoRefresh() {
+  if (APP_STATE.weatherTimerId) {
+    clearInterval(APP_STATE.weatherTimerId);
+    APP_STATE.weatherTimerId = null;
+  }
+  const bar = document.getElementById("airport-weather-bar");
+  if (bar) bar.classList.add("hidden");
+}
+
+function setWeatherMetric(metric) {
+  APP_STATE.weatherMetric = metric;
+  const map = {
+    temp: "btn-weather-metric-temp",
+    precip: "btn-weather-metric-precip",
+    wind: "btn-weather-metric-wind"
+  };
+
+  Object.entries(map).forEach(([k, id]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    if (k === metric) {
+      btn.className = "px-3 py-1 rounded-md bg-sky-600 text-white transition";
+    } else {
+      btn.className = "px-3 py-1 rounded-md text-slate-300 hover:text-white transition";
+    }
+  });
+
+  if (APP_STATE.weatherData) {
+    renderAirportWeatherUI(APP_STATE.weatherData);
+  }
+}
+
+async function fetchAirportWeather(isManual = false) {
+  const icon = document.getElementById("btn-weather-refresh-icon");
+  if (icon) icon.classList.add("fa-spin");
+
+  try {
+    const url =
+      `https://api.open-meteo.com/v1/forecast?latitude=${RCTP_LAT}&longitude=${RCTP_LON}` +
+      `&current=temperature_2m,precipitation_probability,wind_speed_10m,wind_direction_10m,weather_code` +
+      `&hourly=temperature_2m,precipitation_probability,wind_speed_10m,wind_direction_10m` +
+      `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+      `&wind_speed_unit=kmh&timezone=Asia%2FTaipei&forecast_days=2`;
+
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    APP_STATE.weatherData = {
+      raw: data,
+      fetchedAt: new Date()
+    };
+    renderAirportWeatherUI(APP_STATE.weatherData);
+  } catch (err) {
+    console.warn("讀取桃園機場氣象失敗:", err);
+    if (isManual) {
+      alert("無法更新桃園機場氣象資料：" + err.message);
+    }
+    const metaEl = document.getElementById("weather-refresh-meta");
+    if (metaEl) {
+      metaEl.innerText = `Open-Meteo 更新暫時失敗（${new Date().toLocaleTimeString("zh-TW", { hour12: false })}），將於下一分鐘自動重試`;
+    }
+  } finally {
+    if (icon) {
+      setTimeout(() => icon.classList.remove("fa-spin"), 350);
+    }
+  }
+}
+
+function renderAirportWeatherUI(stateObj) {
+  const data = stateObj?.raw;
+  if (!data) return;
+
+  const cur = data.current || {};
+  const hourly = data.hourly || {};
+  const daily = data.daily || {};
+
+  const curWindDir = Number(cur.wind_direction_10m ?? 0);
+  const windZh = windDegToChineseName(curWindDir);
+  const maxTemp = daily.temperature_2m_max?.[0] !== undefined ? Math.round(daily.temperature_2m_max[0]) : "--";
+  const minTemp = daily.temperature_2m_min?.[0] !== undefined ? Math.round(daily.temperature_2m_min[0]) : "--";
+  const curPrecip = cur.precipitation_probability ?? daily.precipitation_probability_max?.[0] ?? "--";
+
+  const dirEl = document.getElementById("weather-wind-dir-zh");
+  if (dirEl) dirEl.innerText = windZh;
+
+  const rangeEl = document.getElementById("weather-temp-range");
+  if (rangeEl) rangeEl.innerText = `高: ${maxTemp}° 低: ${minTemp}°`;
+
+  const precipEl = document.getElementById("weather-precip-summary");
+  if (precipEl) precipEl.innerText = `降雨機率: ${curPrecip}%`;
+
+  const metaEl = document.getElementById("weather-refresh-meta");
+  const stampStr = (stateObj.fetchedAt || new Date()).toLocaleTimeString("zh-TW", { hour12: false });
+  if (metaEl) {
+    metaEl.innerText = `Open-Meteo 桃園機場｜每分鐘自動刷新｜最後更新：${stampStr}`;
+  }
+
+  // 找出從目前整點起算未來 8 個時段
+  const times = Array.isArray(hourly.time) ? hourly.time : [];
+  const now = new Date();
+  const curHourStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), 0, 0).getTime();
+
+  let startIdx = times.findIndex(tStr => new Date(tStr).getTime() >= curHourStartMs);
+  if (startIdx < 0) startIdx = 0;
+
+  const slots = [];
+  for (let i = startIdx; i < Math.min(times.length, startIdx + 8); i++) {
+    const dt = new Date(times[i]);
+    const h = dt.getHours();
+    const period = h < 12 ? "上午" : "下午";
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    const hourLabel = `${period}${h12}時`;
+
+    const wDeg = Number(hourly.wind_direction_10m?.[i] ?? 0);
+    const wCard = windDegToCardinal8(wDeg);
+    const wSpeed = Math.round(Number(hourly.wind_speed_10m?.[i] ?? 0));
+    const tempVal = Math.round(Number(hourly.temperature_2m?.[i] ?? 0));
+    const precipVal = Math.round(Number(hourly.precipitation_probability?.[i] ?? 0));
+
+    // 風向箭頭：Meteorological 風向指「風吹來的方向」，箭頭依角度旋轉顯示
+    const arrowRotateDeg = (wDeg + 180) % 360;
+
+    let mainMetricText = `${wSpeed} 公里/小時`;
+    if (APP_STATE.weatherMetric === "temp") {
+      mainMetricText = `${tempVal}°C`;
+    } else if (APP_STATE.weatherMetric === "precip") {
+      mainMetricText = `${precipVal}%`;
+    }
+
+    slots.push({
+      hourLabel,
+      wCard,
+      arrowRotateDeg,
+      mainMetricText
+    });
+  }
+
+  const grid = document.getElementById("weather-hourly-grid");
+  if (!grid) return;
+
+  if (slots.length === 0) {
+    grid.innerHTML = `<div class="text-xs text-slate-400 col-span-8 text-center py-2">暫無逐時預報資料</div>`;
+    return;
+  }
+
+  grid.innerHTML = slots.map(s => `
+    <div class="bg-slate-800/80 border border-slate-700/80 rounded-xl px-2.5 py-2.5 flex flex-col items-center justify-between gap-1.5 text-center">
+      <div class="text-xs font-bold text-slate-200">${escapeHtml(s.hourLabel)}</div>
+      <div class="w-7 h-7 rounded-full bg-sky-400/20 border border-sky-400/40 flex items-center justify-center text-sky-300" title="風向 ${escapeHtml(s.wCard)}">
+        <i class="fa-solid fa-location-arrow text-xs transition-transform duration-300" style="transform: rotate(${s.arrowRotateDeg - 45}deg);"></i>
+      </div>
+      <div class="text-xs font-extrabold text-sky-300 font-mono">${escapeHtml(s.wCard)}</div>
+      <div class="text-xs font-bold text-white font-mono">${escapeHtml(s.mainMetricText)}</div>
+    </div>
+  `).join("");
 }
