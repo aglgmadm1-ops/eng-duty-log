@@ -43,7 +43,8 @@ let APP_STATE = {
   currentManualAuditReport: null,
   weatherMetric: "wind",
   weatherData: null,
-  weatherTimerId: null
+  weatherTimerId: null,
+  weatherExpanded: null
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -5148,6 +5149,7 @@ function escapeHtml(str) {
 const RCTP_LAT = 25.0777;
 const RCTP_LON = 121.2328;
 const WEATHER_REFRESH_MS = 60 * 1000; // 每 1 分鐘自動刷新
+const STORAGE_KEY_WEATHER_EXPANDED = "tya_duty_weather_expanded_v1";
 
 function windDegToCardinal8(deg) {
   const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -5161,10 +5163,44 @@ function windDegToChineseName(deg) {
   return names[Math.round(norm / 45) % 8];
 }
 
+function getInitialWeatherExpandedState() {
+  const saved = localStorage.getItem(STORAGE_KEY_WEATHER_EXPANDED);
+  if (saved === "true") return true;
+  if (saved === "false") return false;
+  // 手機與平板直式 (< 1024px) 預設收合，僅顯示最上方摘要列；電腦寬螢幕預設展開
+  return window.innerWidth >= 1024;
+}
+
+function applyWeatherPanelCollapseUI(isExpanded) {
+  APP_STATE.weatherExpanded = !!isExpanded;
+  const panel = document.getElementById("weather-hourly-panel");
+  const icon = document.getElementById("weather-toggle-icon");
+  const label = document.getElementById("weather-toggle-label");
+  if (!panel) return;
+
+  if (APP_STATE.weatherExpanded) {
+    panel.classList.remove("hidden");
+    if (icon) icon.style.transform = "rotate(180deg)";
+    if (label) label.innerText = "收合";
+  } else {
+    panel.classList.add("hidden");
+    if (icon) icon.style.transform = "rotate(0deg)";
+    if (label) label.innerText = "逐時";
+  }
+}
+
+function toggleWeatherHourlyPanel() {
+  const nextState = !APP_STATE.weatherExpanded;
+  localStorage.setItem(STORAGE_KEY_WEATHER_EXPANDED, String(nextState));
+  applyWeatherPanelCollapseUI(nextState);
+}
+
 function startAirportWeatherAutoRefresh() {
   const bar = document.getElementById("airport-weather-bar");
   if (!bar) return;
   bar.classList.remove("hidden");
+
+  applyWeatherPanelCollapseUI(getInitialWeatherExpandedState());
 
   if (APP_STATE.weatherTimerId) {
     clearInterval(APP_STATE.weatherTimerId);
@@ -5198,11 +5234,16 @@ function setWeatherMetric(metric) {
     const btn = document.getElementById(id);
     if (!btn) return;
     if (k === metric) {
-      btn.className = "px-3 py-1 rounded-md bg-sky-600 text-white transition";
+      btn.className = "px-2.5 py-1 rounded-md bg-sky-600 text-white transition";
     } else {
-      btn.className = "px-3 py-1 rounded-md text-slate-300 hover:text-white transition";
+      btn.className = "px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition";
     }
   });
+
+  // 若使用者在收合狀態下主動切換指標，自動展開讓使用者看到逐時數據變化
+  if (!APP_STATE.weatherExpanded) {
+    applyWeatherPanelCollapseUI(true);
+  }
 
   if (APP_STATE.weatherData) {
     renderAirportWeatherUI(APP_STATE.weatherData);
@@ -5297,10 +5338,9 @@ function renderAirportWeatherUI(stateObj) {
     const tempVal = Math.round(Number(hourly.temperature_2m?.[i] ?? 0));
     const precipVal = Math.round(Number(hourly.precipitation_probability?.[i] ?? 0));
 
-    // 風向箭頭：Meteorological 風向指「風吹來的方向」，箭頭依角度旋轉顯示
     const arrowRotateDeg = (wDeg + 180) % 360;
 
-    let mainMetricText = `${wSpeed} 公里/小時`;
+    let mainMetricText = `${wSpeed} km/h`;
     if (APP_STATE.weatherMetric === "temp") {
       mainMetricText = `${tempVal}°C`;
     } else if (APP_STATE.weatherMetric === "precip") {
@@ -5319,18 +5359,20 @@ function renderAirportWeatherUI(stateObj) {
   if (!grid) return;
 
   if (slots.length === 0) {
-    grid.innerHTML = `<div class="text-xs text-slate-400 col-span-8 text-center py-2">暫無逐時預報資料</div>`;
+    grid.innerHTML = `<div class="text-xs text-slate-400 col-span-8 text-center py-1.5">暫無逐時預報資料</div>`;
     return;
   }
 
   grid.innerHTML = slots.map(s => `
-    <div class="bg-slate-800/80 border border-slate-700/80 rounded-xl px-2.5 py-2.5 flex flex-col items-center justify-between gap-1.5 text-center">
-      <div class="text-xs font-bold text-slate-200">${escapeHtml(s.hourLabel)}</div>
-      <div class="w-7 h-7 rounded-full bg-sky-400/20 border border-sky-400/40 flex items-center justify-center text-sky-300" title="風向 ${escapeHtml(s.wCard)}">
-        <i class="fa-solid fa-location-arrow text-xs transition-transform duration-300" style="transform: rotate(${s.arrowRotateDeg - 45}deg);"></i>
+    <div class="bg-slate-800/80 border border-slate-700/80 rounded-lg px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 text-center">
+      <div class="flex items-center justify-center gap-1.5">
+        <span class="text-[11px] font-bold text-slate-200">${escapeHtml(s.hourLabel)}</span>
+        <span class="w-4 h-4 rounded-full bg-sky-400/20 border border-sky-400/40 inline-flex items-center justify-center text-sky-300" title="風向 ${escapeHtml(s.wCard)}">
+          <i class="fa-solid fa-location-arrow text-[9px] transition-transform duration-300" style="transform: rotate(${s.arrowRotateDeg - 45}deg);"></i>
+        </span>
+        <span class="text-[11px] font-extrabold text-sky-300 font-mono">${escapeHtml(s.wCard)}</span>
       </div>
-      <div class="text-xs font-extrabold text-sky-300 font-mono">${escapeHtml(s.wCard)}</div>
-      <div class="text-xs font-bold text-white font-mono">${escapeHtml(s.mainMetricText)}</div>
+      <div class="text-xs font-bold text-white font-mono leading-tight">${escapeHtml(s.mainMetricText)}</div>
     </div>
   `).join("");
 }
