@@ -260,37 +260,6 @@
             </button>
           </div>
 
-          <!-- 跑道方向快速切換（自動推估 / 05方向 / 23方向） -->
-          <div class="inline-flex bg-slate-800 border border-slate-700 rounded-lg p-0.5 text-[11px] font-bold" title="塔台切跑道時可一鍵切換並同步更新檢核第 2 題">
-            <button type="button" id="btn-runway-auto" onclick="setRunwayDirectionOverride('auto')"
-              class="px-2 py-1 rounded-md bg-emerald-600 text-white transition">
-              自動
-            </button>
-            <button type="button" id="btn-runway-05" onclick="setRunwayDirectionOverride('05方向')"
-              class="px-2 py-1 rounded-md text-slate-300 hover:text-white transition">
-              05方向
-            </button>
-            <button type="button" id="btn-runway-23" onclick="setRunwayDirectionOverride('23方向')"
-              class="px-2 py-1 rounded-md text-slate-300 hover:text-white transition">
-              23方向
-            </button>
-          </div>
-
-          <!-- 溫度 / 降雨機率 / 風速 切換按鈕 -->
-          <div class="inline-flex bg-slate-800 border border-slate-700 rounded-lg p-0.5 text-[11px] font-bold">
-            <button type="button" id="btn-weather-metric-temp" onclick="setWeatherMetric('temp')"
-              class="px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition">
-              溫度
-            </button>
-            <button type="button" id="btn-weather-metric-precip" onclick="setWeatherMetric('precip')"
-              class="px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition">
-              降雨機率
-            </button>
-            <button type="button" id="btn-weather-metric-wind" onclick="setWeatherMetric('wind')"
-              class="px-2.5 py-1 rounded-md bg-sky-600 text-white transition">
-              風速
-            </button>
-          </div>
 
           <!-- 手機預設收合／展開逐時預報切換按鈕 -->
           <button type="button" id="btn-weather-toggle-hourly" onclick="toggleWeatherHourlyPanel()"
