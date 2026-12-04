@@ -5285,7 +5285,6 @@ function windDegToChineseName(deg) {
   return names[Math.round(norm / 45) % 8];
 }
 
-// 計算近期風向趨勢角度（結合當下風向與未來 2 小時逐時風向，採圓周向量平均）
 function computeTrendWindDeg(hourly, fallbackDeg) {
   const times = Array.isArray(hourly?.time) ? hourly.time : [];
   const dirs = Array.isArray(hourly?.wind_direction_10m) ? hourly.wind_direction_10m : [];
@@ -5319,7 +5318,6 @@ function computeTrendWindDeg(hourly, fallbackDeg) {
   return ((avgDeg % 360) + 360) % 360;
 }
 
-// 依據風向趨勢與微風門檻推估起降方向（若使用者手動指定 05方向 / 23方向 則優先採用）
 function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
   const overrideMode = APP_STATE.runwayOverride || "auto";
   if (overrideMode === "05方向" || overrideMode === "23方向") {
@@ -5334,8 +5332,6 @@ function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
     ? Number(windKt)
     : null;
   const norm = ((Number(trendDeg ?? 0) % 360) + 360) % 360;
-
-  // 微風（<= 5 KT）時，塔台常維持既有方向或依航流／海陸風調度，加上磁滯區間降低誤判
   const isLightWind = speedKt !== null && speedKt <= 5;
 
   let inferred = "05方向";
@@ -5397,7 +5393,6 @@ function setRunwayDirectionOverride(mode) {
   }
 }
 
-// WMO 天氣代碼轉中文天氣現象與圖示（晴 / 多雲 / 陰 / 雨 / 霧 / 雷雨）
 function decodeWmoWeatherCode(code) {
   const c = Number(code);
   if (c === 0) return { label: "晴", icon: "fa-sun" };
@@ -5411,7 +5406,6 @@ function decodeWmoWeatherCode(code) {
   return { label: "多雲", icon: "fa-cloud-sun" };
 }
 
-// 解析 METAR 電碼（例如：METAR RCTP 040030Z 06013KT 9999 FEW015 BKN250 27/21 Q1020）
 function parseRctpMetarRaw(rawStr) {
   const raw = String(rawStr || "").trim();
   if (!raw) return null;
@@ -5420,7 +5414,7 @@ function parseRctpMetarRaw(rawStr) {
   let windDirText = "";
   let windKt = null;
   let gustKt = null;
-  const windMatch = raw.match(/(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT/);
+  const windMatch = raw.match(/\b(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT\b/);
   if (windMatch) {
     if (windMatch[1] === "VRB") {
       windDirText = "不定風";
@@ -5435,8 +5429,8 @@ function parseRctpMetarRaw(rawStr) {
   let visCode = "";
   let visText = "";
   let checklistVisText = "";
-  const rvrMatch = raw.match(/R\d{2}[LRC]?\/([MP]?\d{4})/);
-  const visMatch = raw.match(/(\d{4}|CAVOK)/);
+  const rvrMatch = raw.match(/\bR\d{2}[LRC]?\/([MP]?\d{4})/);
+  const visMatch = raw.match(/\b(\d{4}|CAVOK)\b/);
 
   if (rvrMatch) {
     const rvrVal = rvrMatch[1].replace(/^[MP]/, "");
@@ -5457,25 +5451,25 @@ function parseRctpMetarRaw(rawStr) {
 
   let skyCondition = "";
   let skyIcon = "fa-cloud-sun";
-  if (/(TS|VCTS)/.test(raw)) {
+  if (/\b(TS|VCTS)\b/.test(raw)) {
     skyCondition = "雷雨";
     skyIcon = "fa-cloud-bolt";
-  } else if (/(-?RA|\+RA|SHRA|DZ|VCSH)/.test(raw)) {
+  } else if (/\b(-?RA|\+RA|SHRA|DZ|VCSH)\b/.test(raw)) {
     skyCondition = "雨";
     skyIcon = "fa-cloud-rain";
-  } else if (/(FG|BR|HZ)/.test(raw)) {
+  } else if (/\b(FG|BR|HZ)\b/.test(raw)) {
     skyCondition = "霧";
     skyIcon = "fa-smog";
-  } else if (/OVC\d{3}/.test(raw)) {
+  } else if (/\bOVC\d{3}\b/.test(raw)) {
     skyCondition = "陰";
     skyIcon = "fa-cloud";
-  } else if (/BKN\d{3}/.test(raw)) {
+  } else if (/\bBKN\d{3}\b/.test(raw)) {
     skyCondition = "多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/(FEW|SCT)\d{3}/.test(raw)) {
+  } else if (/\b(FEW|SCT)\d{3}\b/.test(raw)) {
     skyCondition = "晴時多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/(CAVOK|SKC|NSC|CLR)/.test(raw)) {
+  } else if (/\b(CAVOK|SKC|NSC|CLR)\b/.test(raw)) {
     skyCondition = "晴";
     skyIcon = "fa-sun";
   }
@@ -5510,9 +5504,7 @@ async function fetchRctpMetarData() {
         if (rawOb) return parseRctpMetarRaw(rawOb);
       } else {
         const txt = await res.text();
-        const lines = txt.split(/
-?
-/).map(l => l.trim()).filter(Boolean);
+        const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         const metarLine = lines.find(l => l.includes("RCTP"));
         if (metarLine) return parseRctpMetarRaw(metarLine);
       }
