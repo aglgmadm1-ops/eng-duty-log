@@ -782,24 +782,24 @@
     <section id="view-history" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-3 sm:p-6 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b pb-4">
         <div>
-          <h2 class="text-base sm:text-lg font-bold text-slate-900"><i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保存 180 天 / 半年）</h2>
-          <p class="text-xs text-slate-500 mt-1">支援上傳 PDF 或圖片班表自動帶入每日值班人員；勾選跨月多筆班別可一鍵打包為 ZIP 下載。</p>
+          <h2 id="history-view-title" class="text-base sm:text-lg font-bold text-slate-900"><i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保存 180 天 / 半年）</h2>
+          <p id="history-view-subtitle" class="text-xs text-slate-500 mt-1">支援上傳 PDF 或圖片班表自動帶入每日值班人員；勾選跨月多筆班別可一鍵打包為 ZIP 下載。</p>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button type="button" id="btn-toggle-history-layout" onclick="toggleHistoryLayoutMode()" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg border border-slate-300">
             <i class="fa-solid fa-list mr-1"></i><span id="history-layout-label">切換列表檢視</span>
           </button>
-          <label class="cursor-pointer px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
+          <label class="staff-only-history-ctrl cursor-pointer px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
             <i class="fa-solid fa-file-arrow-up mr-1"></i>上傳班表 (PDF/圖檔)
             <input type="file" accept=".pdf,image/*,.heic,.heif" onchange="handleRosterFileUpload(event)" class="hidden" />
           </label>
-          <button type="button" onclick="selectAllCurrentMonthLogs()" class="px-2.5 py-1.5 bg-sky-100 hover:bg-sky-200 text-sky-800 text-xs font-bold rounded-lg border border-sky-300">
+          <button type="button" onclick="selectAllCurrentMonthLogs()" class="staff-only-history-ctrl px-2.5 py-1.5 bg-sky-100 hover:bg-sky-200 text-sky-800 text-xs font-bold rounded-lg border border-sky-300">
             全選本月
           </button>
-          <button type="button" onclick="clearAllBatchSelections()" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-300">
+          <button type="button" onclick="clearAllBatchSelections()" class="staff-only-history-ctrl px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg border border-slate-300">
             清除全選
           </button>
-          <button onclick="batchExportSelected()" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow">
+          <button onclick="batchExportSelected()" class="staff-only-history-ctrl px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow">
             <i class="fa-solid fa-file-zipper mr-1"></i>打包 ZIP (<span id="batch-count">0</span>)
           </button>
         </div>
