@@ -841,7 +841,7 @@ async function finishEnteringWorkspace(isRestoredSession = false) {
 
   if (p.role === "supervisor") {
     document.getElementById("btn-nav-log").classList.add("hidden");
-    document.getElementById("btn-nav-history").classList.add("hidden");
+    document.getElementById("btn-nav-history").classList.remove("hidden");
     switchMainTab("supervisor");
   } else {
     if (p.role === "admin") {
@@ -1022,6 +1022,7 @@ function switchMainTab(tabName) {
   }
 
   if (tabName === "log") {
+    if (APP_STATE.userProfile?.role === "supervisor") return;
     document.getElementById("shift-selector-bar").classList.remove("hidden");
     document.getElementById("view-log-editor").classList.remove("hidden");
     document.getElementById("btn-nav-log").classList.replace("bg-slate-700", "bg-sky-600");
@@ -3515,6 +3516,22 @@ function toggleHistoryLayoutMode() {
 }
 
 async function renderHistoryCalendar() {
+  const isSup = APP_STATE.userProfile?.role === "supervisor";
+  const titleEl = document.getElementById("history-view-title");
+  const subEl = document.getElementById("history-view-subtitle");
+  if (titleEl && subEl) {
+    if (isSup) {
+      titleEl.innerHTML = `<i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>工程處值班人員班表查詢（僅供檢視值班名單）`;
+      subEl.innerText = "監造單位可檢視每日日班／夜班工程處值班人員名單（依權限控管，不開放瀏覽或匯出值班日誌內容）。";
+    } else {
+      titleEl.innerHTML = `<i class="fa-solid fa-calendar-days mr-2 text-sky-600"></i>歷史值班日誌查詢與批次匯出（保存 180 天 / 半年）`;
+      subEl.innerText = "支援上傳 PDF 或圖片班表自動帶入每日值班人員；勾選跨月多筆班別可一鍵打包為 ZIP 下載。";
+    }
+  }
+  document.querySelectorAll(".staff-only-history-ctrl").forEach(el => {
+    el.classList.toggle("hidden", isSup);
+  });
+
   const year = APP_STATE.calendarYear;
   const month = APP_STATE.calendarMonth;
   document.getElementById("calendar-month-label").innerText = `${year} 年 ${month + 1} 月`;
@@ -3523,7 +3540,7 @@ async function renderHistoryCalendar() {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const endStr = `${year}-${String(month + 1).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`;
 
-  showLoader("讀取歷史日誌與值班人員班表...");
+  showLoader(isSup ? "讀取工程處值班人員班表..." : "讀取歷史日誌與值班人員班表...");
   const existingIds = new Set();
   const rosterMap = {};
 
@@ -3537,19 +3554,21 @@ async function renderHistoryCalendar() {
       if (r.staffName) rosterMap[doc.id] = r.staffName;
     });
 
-    const snap = await db.collection("duty_logs")
-      .where("date", ">=", startStr)
-      .where("date", "<=", endStr)
-      .get();
-    snap.forEach(doc => {
-      existingIds.add(doc.id);
-      const d = doc.data();
-      if (d.dutyStaffName) {
-        rosterMap[doc.id] = d.dutyStaffName;
-      } else if (d.updatedBy && !rosterMap[doc.id]) {
-        rosterMap[doc.id] = d.updatedBy;
-      }
-    });
+    if (!isSup) {
+      const snap = await db.collection("duty_logs")
+        .where("date", ">=", startStr)
+        .where("date", "<=", endStr)
+        .get();
+      snap.forEach(doc => {
+        existingIds.add(doc.id);
+        const d = doc.data();
+        if (d.dutyStaffName) {
+          rosterMap[doc.id] = d.dutyStaffName;
+        } else if (d.updatedBy && !rosterMap[doc.id]) {
+          rosterMap[doc.id] = d.updatedBy;
+        }
+      });
+    }
   } catch (e) {
     console.error("讀取月曆資料失敗:", e);
   }
@@ -3557,12 +3576,14 @@ async function renderHistoryCalendar() {
 
   APP_STATE.currentMonthExistingIds = Array.from(existingIds);
   APP_STATE.currentMonthRosterMap = rosterMap;
-  document.getElementById("batch-count").innerText = APP_STATE.selectedBatchIds.size;
+  const batchEl = document.getElementById("batch-count");
+  if (batchEl) batchEl.innerText = APP_STATE.selectedBatchIds.size;
 
   renderHistoryCalendarUI();
 }
 
 function renderHistoryCalendarUI() {
+  const isSup = APP_STATE.userProfile?.role === "supervisor";
   const year = APP_STATE.calendarYear;
   const month = APP_STATE.calendarMonth;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -3592,27 +3613,42 @@ function renderHistoryCalendarUI() {
 
       const row = document.createElement("div");
       row.className = "bg-white border border-slate-200 rounded-lg p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2";
-      row.innerHTML = `
-        <div class="text-xs font-bold text-slate-800">${month + 1}/${day}（${wk}）</div>
-        <div class="flex flex-wrap items-center gap-2">
-          <label class="inline-flex items-center gap-1.5 text-xs">
-            <input type="checkbox" ${!hasDay ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(dayId) ? "checked" : ""}
-              onchange="toggleBatchId('${dayId}', this.checked)" class="w-4 h-4" />
-            <button type="button" onclick="openHistoryShift('${dateStr}', '日班')"
-              class="px-2.5 py-1 rounded font-medium ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
+
+      if (isSup) {
+        row.innerHTML = `
+          <div class="text-xs font-bold text-slate-800">${month + 1}/${day}（${wk}）</div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2.5 py-1 rounded font-medium ${rosterMap[dayId] ? "bg-sky-50 text-sky-900 border border-sky-200" : "bg-slate-100 text-slate-500"}">
               日班：${escapeHtml(dStaff)}
-            </button>
-          </label>
-          <label class="inline-flex items-center gap-1.5 text-xs">
-            <input type="checkbox" ${!hasNight ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(nightId) ? "checked" : ""}
-              onchange="toggleBatchId('${nightId}', this.checked)" class="w-4 h-4" />
-            <button type="button" onclick="openHistoryShift('${dateStr}', '夜班')"
-              class="px-2.5 py-1 rounded font-medium ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
+            </span>
+            <span class="px-2.5 py-1 rounded font-medium ${rosterMap[nightId] ? "bg-indigo-50 text-indigo-900 border border-indigo-200" : "bg-slate-100 text-slate-500"}">
               夜班：${escapeHtml(nStaff)}
-            </button>
-          </label>
-        </div>
-      `;
+            </span>
+          </div>
+        `;
+      } else {
+        row.innerHTML = `
+          <div class="text-xs font-bold text-slate-800">${month + 1}/${day}（${wk}）</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="inline-flex items-center gap-1.5 text-xs">
+              <input type="checkbox" ${!hasDay ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(dayId) ? "checked" : ""}
+                onchange="toggleBatchId('${dayId}', this.checked)" class="w-4 h-4" />
+              <button type="button" onclick="openHistoryShift('${dateStr}', '日班')"
+                class="px-2.5 py-1 rounded font-medium ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
+                日班：${escapeHtml(dStaff)}
+              </button>
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-xs">
+              <input type="checkbox" ${!hasNight ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(nightId) ? "checked" : ""}
+                onchange="toggleBatchId('${nightId}', this.checked)" class="w-4 h-4" />
+              <button type="button" onclick="openHistoryShift('${dateStr}', '夜班')"
+                class="px-2.5 py-1 rounded font-medium ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
+                夜班：${escapeHtml(nStaff)}
+              </button>
+            </label>
+          </div>
+        `;
+      }
       listView.appendChild(row);
     }
     return;
@@ -3638,29 +3674,46 @@ function renderHistoryCalendarUI() {
 
     const cell = document.createElement("div");
     cell.className = "calendar-cell bg-white rounded-lg border border-slate-200 p-1 sm:p-1.5 flex flex-col justify-between min-w-0";
-    cell.innerHTML = `
-      <div class="text-[11px] sm:text-xs font-bold text-slate-700 px-0.5">${day}</div>
-      <div class="space-y-1 mt-1">
-        <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
-          <input type="checkbox" ${!hasDay ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(dayId) ? "checked" : ""}
-            onchange="toggleBatchId('${dayId}', this.checked)" class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-          <button type="button" onclick="openHistoryShift('${dateStr}', '日班')"
-            title="日班${dayStaff}"
-            class="flex-1 min-w-0 text-[10px] sm:text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
+
+    if (isSup) {
+      cell.innerHTML = `
+        <div class="text-[11px] sm:text-xs font-bold text-slate-700 px-0.5">${day}</div>
+        <div class="space-y-1 mt-1">
+          <div title="日班${dayStaff}"
+            class="text-[10px] sm:text-[11px] py-0.5 px-1.5 rounded font-medium truncate text-left select-none ${rosterMap[dayId] ? "bg-sky-50 text-sky-900 border border-sky-200/80" : "bg-slate-100 text-slate-400"}">
             <span class="sm:hidden">日</span><span class="hidden sm:inline">日班</span>${dayStaff}
-          </button>
-        </div>
-        <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
-          <input type="checkbox" ${!hasNight ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(nightId) ? "checked" : ""}
-            onchange="toggleBatchId('${nightId}', this.checked)" class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-          <button type="button" onclick="openHistoryShift('${dateStr}', '夜班')"
-            title="夜班${nightStaff}"
-            class="flex-1 min-w-0 text-[10px] sm:text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
+          </div>
+          <div title="夜班${nightStaff}"
+            class="text-[10px] sm:text-[11px] py-0.5 px-1.5 rounded font-medium truncate text-left select-none ${rosterMap[nightId] ? "bg-indigo-50 text-indigo-900 border border-indigo-200/80" : "bg-slate-100 text-slate-400"}">
             <span class="sm:hidden">夜</span><span class="hidden sm:inline">夜班</span>${nightStaff}
-          </button>
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    } else {
+      cell.innerHTML = `
+        <div class="text-[11px] sm:text-xs font-bold text-slate-700 px-0.5">${day}</div>
+        <div class="space-y-1 mt-1">
+          <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
+            <input type="checkbox" ${!hasDay ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(dayId) ? "checked" : ""}
+              onchange="toggleBatchId('${dayId}', this.checked)" class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+            <button type="button" onclick="openHistoryShift('${dateStr}', '日班')"
+              title="日班${dayStaff}"
+              class="flex-1 min-w-0 text-[10px] sm:text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasDay ? "bg-sky-100 text-sky-900 hover:bg-sky-200" : "bg-slate-100 text-slate-500"}">
+              <span class="sm:hidden">日</span><span class="hidden sm:inline">日班</span>${dayStaff}
+            </button>
+          </div>
+          <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
+            <input type="checkbox" ${!hasNight ? "disabled" : ""} ${APP_STATE.selectedBatchIds.has(nightId) ? "checked" : ""}
+              onchange="toggleBatchId('${nightId}', this.checked)" class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+            <button type="button" onclick="openHistoryShift('${dateStr}', '夜班')"
+              title="夜班${nightStaff}"
+              class="flex-1 min-w-0 text-[10px] sm:text-[11px] py-0.5 px-1 rounded font-medium truncate text-left ${hasNight ? "bg-indigo-100 text-indigo-900 hover:bg-indigo-200" : "bg-slate-100 text-slate-500"}">
+              <span class="sm:hidden">夜</span><span class="hidden sm:inline">夜班</span>${nightStaff}
+            </button>
+          </div>
+        </div>
+      `;
+    }
     grid.appendChild(cell);
   }
 }
@@ -3698,6 +3751,10 @@ function clearAllBatchSelections() {
 }
 
 async function openHistoryShift(dateStr, shiftType) {
+  if (APP_STATE.userProfile?.role === "supervisor") {
+    alert("監造單位僅供檢視值班人員班表，無法瀏覽值班日誌內容。");
+    return;
+  }
   document.getElementById("select-shift-date").value = dateStr;
   document.getElementById("select-shift-type").value = shiftType;
   switchMainTab("log");
