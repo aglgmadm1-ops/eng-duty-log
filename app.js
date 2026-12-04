@@ -45,7 +45,8 @@ let APP_STATE = {
   weatherData: null,
   weatherTimerId: null,
   weatherExpanded: null,
-  latestChecklist2Text: ""
+  latestChecklist2Text: "",
+  runwayOverride: "auto"
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
@@ -5284,12 +5285,116 @@ function windDegToChineseName(deg) {
   return names[Math.round(norm / 45) % 8];
 }
 
-// 依據風向角度推估桃園機場起降方向（05 跑道方位 053°、23 跑道方位 233°）
-function inferRunwayDirectionFromWind(deg) {
-  if (deg === null || deg === undefined || Number.isNaN(Number(deg))) return "05方向";
-  const norm = ((Number(deg) % 360) + 360) % 360;
-  if (norm >= 323 || norm <= 143) return "05方向";
-  return "23方向";
+// 計算近期風向趨勢角度（結合當下風向與未來 2 小時逐時風向，採圓周向量平均）
+function computeTrendWindDeg(hourly, fallbackDeg) {
+  const times = Array.isArray(hourly?.time) ? hourly.time : [];
+  const dirs = Array.isArray(hourly?.wind_direction_10m) ? hourly.wind_direction_10m : [];
+  if (!times.length || !dirs.length) return fallbackDeg;
+
+  const now = new Date();
+  const curHourStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), 0, 0).getTime();
+  let startIdx = times.findIndex(tStr => new Date(tStr).getTime() >= curHourStartMs);
+  if (startIdx < 0) startIdx = 0;
+
+  const samples = [];
+  if (fallbackDeg !== null && fallbackDeg !== undefined && !Number.isNaN(Number(fallbackDeg))) {
+    samples.push(Number(fallbackDeg));
+    samples.push(Number(fallbackDeg));
+  }
+  for (let i = startIdx; i < Math.min(dirs.length, startIdx + 2); i++) {
+    if (dirs[i] !== undefined && dirs[i] !== null && !Number.isNaN(Number(dirs[i]))) {
+      samples.push(Number(dirs[i]));
+    }
+  }
+  if (!samples.length) return fallbackDeg;
+
+  let sumSin = 0;
+  let sumCos = 0;
+  samples.forEach(d => {
+    const rad = (d * Math.PI) / 180;
+    sumSin += Math.sin(rad);
+    sumCos += Math.cos(rad);
+  });
+  const avgDeg = (Math.atan2(sumSin, sumCos) * 180) / Math.PI;
+  return ((avgDeg % 360) + 360) % 360;
+}
+
+// 依據風向趨勢與微風門檻推估起降方向（若使用者手動指定 05方向 / 23方向 則優先採用）
+function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
+  const overrideMode = APP_STATE.runwayOverride || "auto";
+  if (overrideMode === "05方向" || overrideMode === "23方向") {
+    return {
+      runwayText: overrideMode,
+      badgeText: `塔台指定：${overrideMode}`,
+      isManual: true
+    };
+  }
+
+  const speedKt = (windKt !== null && windKt !== undefined && !Number.isNaN(Number(windKt)))
+    ? Number(windKt)
+    : null;
+  const norm = ((Number(trendDeg ?? 0) % 360) + 360) % 360;
+
+  // 微風（<= 5 KT）時，塔台常維持既有方向或依航流／海陸風調度，加上磁滯區間降低誤判
+  const isLightWind = speedKt !== null && speedKt <= 5;
+
+  let inferred = "05方向";
+  if (isLightWind) {
+    if (norm >= 170 && norm <= 295 && Number(curTempC ?? 25) >= 26) {
+      inferred = "23方向";
+    } else {
+      inferred = "05方向";
+    }
+    return {
+      runwayText: inferred,
+      badgeText: `微風推估：${inferred}（以塔台為準）`,
+      isManual: false
+    };
+  }
+
+  inferred = (norm >= 320 || norm <= 145) ? "05方向" : "23方向";
+  return {
+    runwayText: inferred,
+    badgeText: `推估${inferred}`,
+    isManual: false
+  };
+}
+
+function setRunwayDirectionOverride(mode) {
+  APP_STATE.runwayOverride = mode;
+  const map = {
+    auto: "btn-runway-auto",
+    "05方向": "btn-runway-05",
+    "23方向": "btn-runway-23"
+  };
+
+  Object.entries(map).forEach(([k, id]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    if (k === mode) {
+      btn.className = k === "auto"
+        ? "px-2 py-1 rounded-md bg-emerald-600 text-white transition"
+        : "px-2 py-1 rounded-md bg-amber-500 text-slate-950 transition";
+    } else {
+      btn.className = "px-2 py-1 rounded-md text-slate-300 hover:text-white transition";
+    }
+  });
+
+  if (APP_STATE.weatherData) {
+    renderAirportWeatherUI(APP_STATE.weatherData);
+    if (APP_STATE.latestChecklist2Text && APP_STATE.currentLogData) {
+      const list = APP_STATE.currentLogData.checklist || [];
+      list.forEach((item, idx) => {
+        const isItem2 = item.id === "chk_2" || (item.label || "").includes("航機起降方向");
+        if (isItem2) {
+          item.note = APP_STATE.latestChecklist2Text;
+          const inputEl = document.getElementById(`chk-note-input-${idx}`);
+          if (inputEl) inputEl.value = APP_STATE.latestChecklist2Text;
+        }
+      });
+      updateWordPageEstimate();
+    }
+  }
 }
 
 // WMO 天氣代碼轉中文天氣現象與圖示（晴 / 多雲 / 陰 / 雨 / 霧 / 雷雨）
@@ -5315,7 +5420,7 @@ function parseRctpMetarRaw(rawStr) {
   let windDirText = "";
   let windKt = null;
   let gustKt = null;
-  const windMatch = raw.match(/\b(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT\b/);
+  const windMatch = raw.match(/(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT/);
   if (windMatch) {
     if (windMatch[1] === "VRB") {
       windDirText = "不定風";
@@ -5330,8 +5435,8 @@ function parseRctpMetarRaw(rawStr) {
   let visCode = "";
   let visText = "";
   let checklistVisText = "";
-  const rvrMatch = raw.match(/\bR\d{2}[LRC]?\/([MP]?\d{4})/);
-  const visMatch = raw.match(/\b(\d{4}|CAVOK)\b/);
+  const rvrMatch = raw.match(/R\d{2}[LRC]?\/([MP]?\d{4})/);
+  const visMatch = raw.match(/(\d{4}|CAVOK)/);
 
   if (rvrMatch) {
     const rvrVal = rvrMatch[1].replace(/^[MP]/, "");
@@ -5352,25 +5457,25 @@ function parseRctpMetarRaw(rawStr) {
 
   let skyCondition = "";
   let skyIcon = "fa-cloud-sun";
-  if (/\b(TS|VCTS)\b/.test(raw)) {
+  if (/(TS|VCTS)/.test(raw)) {
     skyCondition = "雷雨";
     skyIcon = "fa-cloud-bolt";
-  } else if (/\b(-?RA|\+RA|SHRA|DZ|VCSH)\b/.test(raw)) {
+  } else if (/(-?RA|\+RA|SHRA|DZ|VCSH)/.test(raw)) {
     skyCondition = "雨";
     skyIcon = "fa-cloud-rain";
-  } else if (/\b(FG|BR|HZ)\b/.test(raw)) {
+  } else if (/(FG|BR|HZ)/.test(raw)) {
     skyCondition = "霧";
     skyIcon = "fa-smog";
-  } else if (/\bOVC\d{3}\b/.test(raw)) {
+  } else if (/OVC\d{3}/.test(raw)) {
     skyCondition = "陰";
     skyIcon = "fa-cloud";
-  } else if (/\bBKN\d{3}\b/.test(raw)) {
+  } else if (/BKN\d{3}/.test(raw)) {
     skyCondition = "多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/\b(FEW|SCT)\d{3}\b/.test(raw)) {
+  } else if (/(FEW|SCT)\d{3}/.test(raw)) {
     skyCondition = "晴時多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/\b(CAVOK|SKC|NSC|CLR)\b/.test(raw)) {
+  } else if (/(CAVOK|SKC|NSC|CLR)/.test(raw)) {
     skyCondition = "晴";
     skyIcon = "fa-sun";
   }
@@ -5405,7 +5510,9 @@ async function fetchRctpMetarData() {
         if (rawOb) return parseRctpMetarRaw(rawOb);
       } else {
         const txt = await res.text();
-        const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const lines = txt.split(/
+?
+/).map(l => l.trim()).filter(Boolean);
         const metarLine = lines.find(l => l.includes("RCTP"));
         if (metarLine) return parseRctpMetarRaw(metarLine);
       }
@@ -5578,8 +5685,9 @@ function renderAirportWeatherUI(stateObj) {
   const metar = stateObj.metar || null;
 
   const omWindDeg = Number(cur.wind_direction_10m ?? 0);
-  const effectiveWindDeg = (metar && metar.windDeg !== null) ? metar.windDeg : omWindDeg;
-  const windZh = windDegToChineseName(effectiveWindDeg);
+  const baseWindDeg = (metar && metar.windDeg !== null) ? metar.windDeg : omWindDeg;
+  const trendWindDeg = computeTrendWindDeg(hourly, baseWindDeg);
+  const windZh = windDegToChineseName(baseWindDeg);
   const wmoInfo = decodeWmoWeatherCode(cur.weather_code);
 
   const skyText = (metar && metar.skyCondition) ? metar.skyCondition : wmoInfo.label;
@@ -5589,11 +5697,14 @@ function renderAirportWeatherUI(stateObj) {
   const minTemp = daily.temperature_2m_min?.[0] !== undefined ? Math.round(daily.temperature_2m_min[0]) : "--";
   const curPrecip = cur.precipitation_probability ?? daily.precipitation_probability_max?.[0] ?? "--";
 
-  // 組合檢核第 2 題自動填入字串（例如：05方向、RVR>8000、晴、東北風）
-  const runwayDir = inferRunwayDirectionFromWind(effectiveWindDeg);
+  const windKtVal = (metar && metar.windKt !== null)
+    ? metar.windKt
+    : Math.round(Number(cur.wind_speed_10m ?? 0) / 1.852);
+
+  const runwayInfo = resolveRunwayDirectionInfo(trendWindDeg, windKtVal, cur.temperature_2m);
   const visForChecklist = (metar && metar.checklistVisText) ? metar.checklistVisText : "RVR>8000";
   const shortSkyForChecklist = skyText.startsWith("晴") ? "晴" : skyText;
-  APP_STATE.latestChecklist2Text = `${runwayDir}、${visForChecklist}、${shortSkyForChecklist}、${windZh}`;
+  APP_STATE.latestChecklist2Text = `${runwayInfo.runwayText}、${visForChecklist}、${shortSkyForChecklist}、${windZh}`;
 
   const mainIconEl = document.getElementById("weather-main-icon");
   if (mainIconEl) {
@@ -5623,10 +5734,10 @@ function renderAirportWeatherUI(stateObj) {
         ? `${metar.windKt} KT（約 ${Math.round(metar.windKt * 1.852)} km/h）`
         : "";
       const visPart = metar.visText ? `能見度 ${metar.visText}` : "";
-      metarEl.innerText = `METAR 實測：推估${runwayDir} ｜ 風速 ${ktPart} ｜ ${visPart}`;
+      metarEl.innerText = `METAR 實測：${runwayInfo.badgeText} ｜ 風速 ${ktPart} ｜ ${visPart}`;
       metarEl.title = metar.raw;
     } else {
-      metarEl.innerText = `航空推估：${runwayDir} ｜ ${visForChecklist} ｜ 天候 ${skyText} ｜ ${windZh}`;
+      metarEl.innerText = `航空${runwayInfo.badgeText} ｜ ${visForChecklist} ｜ 天候 ${skyText} ｜ ${windZh}`;
     }
   }
 
