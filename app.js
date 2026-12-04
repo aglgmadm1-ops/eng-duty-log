@@ -5266,11 +5266,11 @@ function escapeHtml(str) {
 }
 
 // ============================================================================
-// === [模組 13] 桃園機場即時氣象（METAR 實測 ＋ Open-Meteo 雙軌）與每 30 分鐘刷新 ===
+// === [模組 13] 桃園機場即時氣象（METAR 實測 ＋ Open-Meteo 雙軌）與每 5 分鐘刷新 ===
 // ============================================================================
 const RCTP_LAT = 25.0777;
 const RCTP_LON = 121.2328;
-const WEATHER_REFRESH_MS = 30 * 60 * 1000; // 每 30 分鐘自動刷新（配合機場 METAR 每 30 分鐘發布週期）
+const WEATHER_REFRESH_MS = 5 * 60 * 1000; // 每 5 分鐘自動刷新，縮短 METAR 發布後等待時間
 const STORAGE_KEY_WEATHER_EXPANDED = "tya_duty_weather_expanded_v1";
 
 function windDegToCardinal8(deg) {
@@ -5414,7 +5414,7 @@ function parseRctpMetarRaw(rawStr) {
   let windDirText = "";
   let windKt = null;
   let gustKt = null;
-  const windMatch = raw.match(/\b(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT\b/);
+  const windMatch = raw.match(/(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT/);
   if (windMatch) {
     if (windMatch[1] === "VRB") {
       windDirText = "不定風";
@@ -5429,8 +5429,8 @@ function parseRctpMetarRaw(rawStr) {
   let visCode = "";
   let visText = "";
   let checklistVisText = "";
-  const rvrMatch = raw.match(/\bR\d{2}[LRC]?\/([MP]?\d{4})/);
-  const visMatch = raw.match(/\b(\d{4}|CAVOK)\b/);
+  const rvrMatch = raw.match(/R\d{2}[LRC]?\/([MP]?\d{4})/);
+  const visMatch = raw.match(/(\d{4}|CAVOK)/);
 
   if (rvrMatch) {
     const rvrVal = rvrMatch[1].replace(/^[MP]/, "");
@@ -5451,25 +5451,25 @@ function parseRctpMetarRaw(rawStr) {
 
   let skyCondition = "";
   let skyIcon = "fa-cloud-sun";
-  if (/\b(TS|VCTS)\b/.test(raw)) {
+  if (/(TS|VCTS)/.test(raw)) {
     skyCondition = "雷雨";
     skyIcon = "fa-cloud-bolt";
-  } else if (/\b(-?RA|\+RA|SHRA|DZ|VCSH)\b/.test(raw)) {
+  } else if (/(-?RA|\+RA|SHRA|DZ|VCSH)/.test(raw)) {
     skyCondition = "雨";
     skyIcon = "fa-cloud-rain";
-  } else if (/\b(FG|BR|HZ)\b/.test(raw)) {
+  } else if (/(FG|BR|HZ)/.test(raw)) {
     skyCondition = "霧";
     skyIcon = "fa-smog";
-  } else if (/\bOVC\d{3}\b/.test(raw)) {
+  } else if (/OVC\d{3}/.test(raw)) {
     skyCondition = "陰";
     skyIcon = "fa-cloud";
-  } else if (/\bBKN\d{3}\b/.test(raw)) {
+  } else if (/BKN\d{3}/.test(raw)) {
     skyCondition = "多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/\b(FEW|SCT)\d{3}\b/.test(raw)) {
+  } else if (/(FEW|SCT)\d{3}/.test(raw)) {
     skyCondition = "晴時多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/\b(CAVOK|SKC|NSC|CLR)\b/.test(raw)) {
+  } else if (/(CAVOK|SKC|NSC|CLR)/.test(raw)) {
     skyCondition = "晴";
     skyIcon = "fa-sun";
   }
@@ -5504,7 +5504,9 @@ async function fetchRctpMetarData() {
         if (rawOb) return parseRctpMetarRaw(rawOb);
       } else {
         const txt = await res.text();
-        const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const lines = txt.split(/
+?
+/).map(l => l.trim()).filter(Boolean);
         const metarLine = lines.find(l => l.includes("RCTP"));
         if (metarLine) return parseRctpMetarRaw(metarLine);
       }
@@ -5631,7 +5633,7 @@ async function fetchAirportWeather(isManual = false) {
     }
     const metaEl = document.getElementById("weather-refresh-meta");
     if (metaEl) {
-      metaEl.innerText = `氣象更新暫時失敗（${new Date().toLocaleTimeString("zh-TW", { hour12: false })}），將於 30 分鐘後自動重試`;
+      metaEl.innerText = `氣象更新暫時失敗（${new Date().toLocaleTimeString("zh-TW", { hour12: false })}），將於 5 分鐘後自動重試`;
     }
   } finally {
     if (icon) {
@@ -5699,17 +5701,17 @@ function renderAirportWeatherUI(stateObj) {
         ? `${metar.windKt} KT（約 ${Math.round(metar.windKt * 1.852)} km/h）`
         : "";
       const visPart = metar.visText ? `能見度 ${metar.visText}` : "";
-      metarEl.innerText = `METAR 實測：${runwayInfo.badgeText} ｜ 風速 ${ktPart} ｜ ${visPart}`;
+      metarEl.innerText = `${runwayInfo.badgeText} ｜ 風速 ${ktPart} ｜ ${visPart}`;
       metarEl.title = metar.raw;
     } else {
-      metarEl.innerText = `航空${runwayInfo.badgeText} ｜ ${visForChecklist} ｜ 天候 ${skyText} ｜ ${windZh}`;
+      metarEl.innerText = `${runwayInfo.badgeText} ｜ ${visForChecklist} ｜ 天候 ${skyText} ｜ ${windZh}`;
     }
   }
 
   const metaEl = document.getElementById("weather-refresh-meta");
   const stampStr = (stateObj.fetchedAt || new Date()).toLocaleTimeString("zh-TW", { hour12: false });
   if (metaEl) {
-    metaEl.innerText = `航空 METAR ＋ Open-Meteo 雙軌｜每 30 分鐘自動刷新｜最後更新：${stampStr}`;
+    metaEl.innerText = `每 5 分鐘自動刷新｜最後更新：${stampStr}`;
   }
 
   const times = Array.isArray(hourly.time) ? hourly.time : [];
