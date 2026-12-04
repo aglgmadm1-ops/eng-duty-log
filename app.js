@@ -5414,7 +5414,7 @@ function parseRctpMetarRaw(rawStr) {
   let windDirText = "";
   let windKt = null;
   let gustKt = null;
-  const windMatch = raw.match(/(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT/);
+  const windMatch = raw.match(/\b(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT\b/);
   if (windMatch) {
     if (windMatch[1] === "VRB") {
       windDirText = "不定風";
@@ -5429,8 +5429,8 @@ function parseRctpMetarRaw(rawStr) {
   let visCode = "";
   let visText = "";
   let checklistVisText = "";
-  const rvrMatch = raw.match(/R\d{2}[LRC]?\/([MP]?\d{4})/);
-  const visMatch = raw.match(/(\d{4}|CAVOK)/);
+  const rvrMatch = raw.match(/\bR\d{2}[LRC]?\/([MP]?\d{4})/);
+  const visMatch = raw.match(/\b(\d{4}|CAVOK)\b/);
 
   if (rvrMatch) {
     const rvrVal = rvrMatch[1].replace(/^[MP]/, "");
@@ -5451,25 +5451,25 @@ function parseRctpMetarRaw(rawStr) {
 
   let skyCondition = "";
   let skyIcon = "fa-cloud-sun";
-  if (/(TS|VCTS)/.test(raw)) {
+  if (/\b(TS|VCTS)\b/.test(raw)) {
     skyCondition = "雷雨";
     skyIcon = "fa-cloud-bolt";
-  } else if (/(-?RA|\+RA|SHRA|DZ|VCSH)/.test(raw)) {
+  } else if (/\b(-?RA|\+RA|SHRA|DZ|VCSH)\b/.test(raw)) {
     skyCondition = "雨";
     skyIcon = "fa-cloud-rain";
-  } else if (/(FG|BR|HZ)/.test(raw)) {
+  } else if (/\b(FG|BR|HZ)\b/.test(raw)) {
     skyCondition = "霧";
     skyIcon = "fa-smog";
-  } else if (/OVC\d{3}/.test(raw)) {
+  } else if (/\bOVC\d{3}\b/.test(raw)) {
     skyCondition = "陰";
     skyIcon = "fa-cloud";
-  } else if (/BKN\d{3}/.test(raw)) {
+  } else if (/\bBKN\d{3}\b/.test(raw)) {
     skyCondition = "多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/(FEW|SCT)\d{3}/.test(raw)) {
+  } else if (/\b(FEW|SCT)\d{3}\b/.test(raw)) {
     skyCondition = "晴時多雲";
     skyIcon = "fa-cloud-sun";
-  } else if (/(CAVOK|SKC|NSC|CLR)/.test(raw)) {
+  } else if (/\b(CAVOK|SKC|NSC|CLR)\b/.test(raw)) {
     skyCondition = "晴";
     skyIcon = "fa-sun";
   }
@@ -5504,9 +5504,7 @@ async function fetchRctpMetarData() {
         if (rawOb) return parseRctpMetarRaw(rawOb);
       } else {
         const txt = await res.text();
-        const lines = txt.split(/
-?
-/).map(l => l.trim()).filter(Boolean);
+        const lines = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         const metarLine = lines.find(l => l.includes("RCTP"));
         if (metarLine) return parseRctpMetarRaw(metarLine);
       }
