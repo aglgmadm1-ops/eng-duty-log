@@ -686,7 +686,15 @@
 
             <!-- 未結案清單 -->
             <div class="pt-3 border-t border-slate-200">
-              <h4 class="font-bold text-sm text-rose-700 mb-2"><i class="fa-solid fa-clock-rotate-left mr-1"></i>未結案（建立新班別時自動帶入前一班未結案項目）：</h4>
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h4 class="font-bold text-sm text-rose-700"><i class="fa-solid fa-clock-rotate-left mr-1"></i>未結案（建立新班別時自動帶入前一班未結案項目）：</h4>
+                <button type="button" id="btn-copy-open-events" onclick="copyOpenEventsToClipboard()"
+                  class="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap"
+                  title="一鍵複製所有未結案事項，方便貼至 LINE 群組或信件與其他單位確認">
+                  <i id="btn-copy-open-events-icon" class="fa-regular fa-copy"></i>
+                  <span id="btn-copy-open-events-text">一鍵複製未結案</span>
+                </button>
+              </div>
               <div id="events-open-list" class="space-y-2"></div>
             </div>
 
