@@ -219,22 +219,26 @@
       </form>
     </section>
 
-    <!-- ==================== [區塊 C-0] 桃園機場即時氣象與逐時切換列（桌面精簡／手機預設收合） ==================== -->
+    <!-- ==================== [區塊 C-0] 桃園機場即時氣象（METAR 實測＋Open-Meteo 雙軌／每 30 分鐘刷新） ==================== -->
     <section id="airport-weather-bar" class="hidden bg-slate-900 text-white rounded-xl shadow-sm border border-slate-700 px-3 py-2 sm:px-3.5 sm:py-2.5 mb-3.5">
       <div id="weather-header-row" class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
           <div class="flex items-center justify-center w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/30 text-sky-300 shrink-0">
-            <i id="weather-main-icon" class="fa-solid fa-wind text-sm"></i>
+            <i id="weather-main-icon" class="fa-solid fa-sun text-sm"></i>
           </div>
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-sky-600/80 text-white">桃園機場 RCTP</span>
-              <span id="weather-wind-dir-zh" class="text-xs sm:text-sm font-extrabold text-white">載入中...</span>
+              <span id="weather-sky-condition" class="text-xs sm:text-sm font-extrabold text-amber-300">載入中...</span>
+              <span id="weather-wind-dir-zh" class="text-xs sm:text-sm font-extrabold text-white">--</span>
               <span id="weather-temp-range" class="text-xs text-slate-300 font-mono">高: --° 低: --°</span>
               <span id="weather-precip-summary" class="text-xs text-sky-300 font-mono">降雨機率: --%</span>
             </div>
-            <p id="weather-refresh-meta" class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 font-mono truncate">
-              Open-Meteo 即時資料｜每 60 秒自動刷新
+            <p id="weather-metar-summary" class="text-[11px] text-emerald-300 font-mono mt-0.5 truncate">
+              METAR 實測：正在讀取桃園機場航空氣象電碼...
+            </p>
+            <p id="weather-refresh-meta" class="text-[10px] text-slate-400 mt-0.5 font-mono truncate">
+              航空 METAR ＋ Open-Meteo 雙軌｜每 30 分鐘自動刷新
             </p>
           </div>
         </div>
@@ -272,7 +276,7 @@
         </div>
       </div>
 
-      <!-- 逐時卡片列（電腦預設展開、手機預設收合僅顯示上方圖二摘要列） -->
+      <!-- 逐時卡片列（電腦預設展開、手機預設收合僅顯示上方摘要列） -->
       <div id="weather-hourly-panel" class="hidden border-t border-slate-800 mt-2 pt-2">
         <div id="weather-hourly-grid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
           <div class="bg-slate-800/70 border border-slate-700/80 rounded-lg p-2 text-center text-xs text-slate-400 col-span-2 sm:col-span-4 lg:col-span-8">
