@@ -2563,6 +2563,55 @@ function deleteEvent(category, idx) {
   updateWordPageEstimate();
 }
 
+async function copyOpenEventsToClipboard() {
+  const openArr = APP_STATE.currentLogData?.events?.open || [];
+  if (openArr.length === 0) {
+    alert("目前本班沒有「未結案」臨時通報事件可複製！");
+    return;
+  }
+
+  const d = APP_STATE.currentLogData;
+  const header = `【桃園機場工程處值班日誌｜${formatROCDate(d.date)} ${d.shift} 未結案通報事件確認】`;
+  const lines = openArr.map((evt, idx) => {
+    const cleanTxt = String(evt.text || "").trim();
+    return `${idx + 1}. ${cleanTxt}`;
+  });
+  const formattedText = `${header}\n${lines.join("\n")}`;
+
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(formattedText);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = formattedText;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+
+    const btn = document.getElementById("btn-copy-open-events");
+    const icon = document.getElementById("btn-copy-open-events-icon");
+    const txt = document.getElementById("btn-copy-open-events-text");
+    if (btn && icon && txt) {
+      btn.classList.remove("bg-rose-600", "hover:bg-rose-700");
+      btn.classList.add("bg-emerald-600", "hover:bg-emerald-700");
+      icon.className = "fa-solid fa-check";
+      txt.innerText = `已複製 ${openArr.length} 筆未結案！`;
+      setTimeout(() => {
+        btn.classList.remove("bg-emerald-600", "hover:bg-emerald-700");
+        btn.classList.add("bg-rose-600", "hover:bg-rose-700");
+        icon.className = "fa-regular fa-copy";
+        txt.innerText = "一鍵複製未結案";
+      }, 2200);
+    }
+  } catch (err) {
+    alert("複製失敗，請手動選取文字複製：" + err.message);
+  }
+}
+
 async function handleEventPhotosUpload(event) {
   const files = Array.from(event.target.files || []);
   if (files.length === 0) return;
