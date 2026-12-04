@@ -5534,7 +5534,7 @@ function applyWeatherPanelCollapseUI(isExpanded) {
   } else {
     panel.classList.add("hidden");
     if (icon) icon.style.transform = "rotate(0deg)";
-    if (label) label.innerText = "逐時";
+    if (label) label.innerText = "展開";
   }
 }
 
@@ -5569,33 +5569,6 @@ function stopAirportWeatherAutoRefresh() {
   }
   const bar = document.getElementById("airport-weather-bar");
   if (bar) bar.classList.add("hidden");
-}
-
-function setWeatherMetric(metric) {
-  APP_STATE.weatherMetric = metric;
-  const map = {
-    temp: "btn-weather-metric-temp",
-    precip: "btn-weather-metric-precip",
-    wind: "btn-weather-metric-wind"
-  };
-
-  Object.entries(map).forEach(([k, id]) => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    if (k === metric) {
-      btn.className = "px-2.5 py-1 rounded-md bg-sky-600 text-white transition";
-    } else {
-      btn.className = "px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition";
-    }
-  });
-
-  if (!APP_STATE.weatherExpanded) {
-    applyWeatherPanelCollapseUI(true);
-  }
-
-  if (APP_STATE.weatherData) {
-    renderAirportWeatherUI(APP_STATE.weatherData);
-  }
 }
 
 function applyLatestWeatherToChecklist2(idx) {
@@ -5755,7 +5728,7 @@ function renderAirportWeatherUI(stateObj) {
     const hourLabel = `${period}${h12}時`;
 
     const wDeg = Number(hourly.wind_direction_10m?.[i] ?? 0);
-    const wCard = windDegToCardinal8(wDeg);
+    const wZh = windDegToChineseName(wDeg);
     const wSpeedKmh = Math.round(Number(hourly.wind_speed_10m?.[i] ?? 0));
     const wSpeedKt = Math.round(wSpeedKmh / 1.852);
     const tempVal = Math.round(Number(hourly.temperature_2m?.[i] ?? 0));
@@ -5764,18 +5737,14 @@ function renderAirportWeatherUI(stateObj) {
 
     const arrowRotateDeg = (wDeg + 180) % 360;
 
-    let mainMetricText = `${wSpeedKt}KT / ${wSpeedKmh}km/h`;
-    if (APP_STATE.weatherMetric === "temp") {
-      mainMetricText = `${tempVal}°C · ${slotSky.label}`;
-    } else if (APP_STATE.weatherMetric === "precip") {
-      mainMetricText = `${precipVal}% · ${slotSky.label}`;
-    }
-
     slots.push({
       hourLabel,
-      wCard,
+      wZh,
       arrowRotateDeg,
-      mainMetricText
+      tempText: `${tempVal}°C`,
+      precipText: `雨${precipVal}%`,
+      skyText: slotSky.label,
+      windText: `${wSpeedKt}KT/${wSpeedKmh}km/h`
     });
   }
 
@@ -5788,15 +5757,20 @@ function renderAirportWeatherUI(stateObj) {
   }
 
   grid.innerHTML = slots.map(s => `
-    <div class="bg-slate-800/80 border border-slate-700/80 rounded-lg px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 text-center">
-      <div class="flex items-center justify-center gap-1.5">
+    <div class="bg-slate-800/80 border border-slate-700/80 rounded-lg px-2 py-1.5 flex flex-col items-center justify-center gap-1 text-center">
+      <div class="flex items-center justify-center gap-1">
         <span class="text-[11px] font-bold text-slate-200">${escapeHtml(s.hourLabel)}</span>
-        <span class="w-4 h-4 rounded-full bg-sky-400/20 border border-sky-400/40 inline-flex items-center justify-center text-sky-300" title="風向 ${escapeHtml(s.wCard)}">
+        <span class="w-4 h-4 rounded-full bg-sky-400/20 border border-sky-400/40 inline-flex items-center justify-center text-sky-300" title="風向 ${escapeHtml(s.wZh)}">
           <i class="fa-solid fa-location-arrow text-[9px] transition-transform duration-300" style="transform: rotate(${s.arrowRotateDeg - 45}deg);"></i>
         </span>
-        <span class="text-[11px] font-extrabold text-sky-300 font-mono">${escapeHtml(s.wCard)}</span>
+        <span class="text-[11px] font-extrabold text-sky-300">${escapeHtml(s.wZh)}</span>
       </div>
-      <div class="text-[11px] font-bold text-white font-mono leading-tight">${escapeHtml(s.mainMetricText)}</div>
+      <div class="text-[11px] font-bold text-amber-300 font-mono leading-tight">
+        ${escapeHtml(s.tempText)} · ${escapeHtml(s.precipText)} · ${escapeHtml(s.skyText)}
+      </div>
+      <div class="text-[10px] font-semibold text-slate-200 font-mono leading-tight">
+        風速 ${escapeHtml(s.windText)}
+      </div>
     </div>
   `).join("");
 }
