@@ -5375,6 +5375,10 @@ function computeTrendWindDeg(hourly, fallbackDeg) {
   return ((avgDeg % 360) + 360) % 360;
 }
 
+// 航機逆風起降邏輯：
+// 跑道 05 方向（約 050° 東北向）航機逆風面迎向約 050°（風從約 050° 吹來，即東北風/北風區間）
+// 跑道 23 方向（約 230° 西南向）航機逆風面迎向約 230°（風從約 230° 吹來，即西南風/南風區間）
+// 透過計算風向向量在 050° 與 230° 軸向的逆風分量（cos(windDeg - runwayHeading)），分量較大者為逆風起降方向
 function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
   const overrideMode = APP_STATE.runwayOverride || "auto";
   if (overrideMode === "05方向" || overrideMode === "23方向") {
@@ -5389,26 +5393,29 @@ function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
     ? Number(windKt)
     : null;
   const norm = ((Number(trendDeg ?? 0) % 360) + 360) % 360;
+
+  // 計算吹向（To）與逆風分量：windDeg 為「風從哪裡吹來」
+  // 05 跑道航向 050°：逆風分量 = cos((norm - 50) * pi / 180)
+  // 23 跑道航向 230°：逆風分量 = cos((norm - 230) * pi / 180)
+  const rad05 = ((norm - 50) * Math.PI) / 180;
+  const rad23 = ((norm - 230) * Math.PI) / 180;
+  const headwind05 = Math.cos(rad05);
+  const headwind23 = Math.cos(rad23);
+
+  const inferred = headwind05 >= headwind23 ? "05方向" : "23方向";
   const isLightWind = speedKt !== null && speedKt <= 5;
 
-  let inferred = "05方向";
   if (isLightWind) {
-    if (norm >= 170 && norm <= 295 && Number(curTempC ?? 25) >= 26) {
-      inferred = "23方向";
-    } else {
-      inferred = "05方向";
-    }
     return {
       runwayText: inferred,
-      badgeText: `微風推估：${inferred}（以塔台為準）`,
+      badgeText: `微風逆風推估：${inferred}（以塔台為準）`,
       isManual: false
     };
   }
 
-  inferred = (norm >= 320 || norm <= 145) ? "05方向" : "23方向";
   return {
     runwayText: inferred,
-    badgeText: `推估${inferred}`,
+    badgeText: `逆風推估${inferred}`,
     isManual: false
   };
 }
