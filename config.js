@@ -41,15 +41,16 @@ const CONFIG = {
 
   // 8. 預設鑰匙點交清單
   DEFAULT_KEYS: [
-    { id: "k1", name: "①外燈區*2隻", status: "OK" },
-    { id: "k2", name: "②05R APP鐵門*1隻", status: "OK" },
-    { id: "k3", name: "③舊變電站*1串(共3隻)", status: "OK" },
-    { id: "k4", name: "④D5庫房*1隻", status: "OK" },
-    { id: "k5", name: "⑤新變電站*1串(共7隻)", status: "OK" },
-    { id: "k6", name: "⑥監控室內鑰匙櫃*1隻", status: "OK" },
-    { id: "k7", name: "⑧變電站電腦室*1串(電腦室*4隻+機櫃*1隻)", status: "OK" },
-    { id: "k8", name: "⑨訓練教室*1隻", status: "OK" },
-    { id: "k9", name: "⑩訓練教室交誼廳*1隻", status: "OK" }
+  { id: "k_1", name: "①外燈區*1隻", status: "OK" },
+  { id: "k_2", name: "②外燈區*1隻", status: "OK" },
+  { id: "k_3", name: "③05R APP鐵門*1隻", status: "OK" },
+  { id: "k_4", name: "④舊變電站*1串(共3隻)", status: "OK" },
+  { id: "k_5", name: "⑤D5庫房*1隻", status: "OK" },
+  { id: "k_6", name: "⑥新變電站*1串(共7隻)", status: "OK" },
+  { id: "k_7", name: "⑦監控室內鑰匙櫃*1隻", status: "OK" },
+  { id: "k_8", name: "⑧變電站電腦室*1串(電腦室*4隻+機櫃*1隻)", status: "OK" },
+  { id: "k_9", name: "⑨訓練教室*1隻", status: "OK" },
+  { id: "k_10", name: "⑩訓練教室交誼廳*1隻", status: "OK" }
   ],
 
   // 9. 預設常駐重要交接事項
