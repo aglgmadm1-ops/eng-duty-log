@@ -1417,7 +1417,7 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
       });
     }
     if (pData.keys && Array.isArray(pData.keys)) {
-      inheritedKeys = JSON.parse(JSON.stringify(pData.keys));
+      inheritedKeys = sortKeysByCircleOrder(JSON.parse(JSON.stringify(pData.keys)));
     }
     if (pData.keyRemark !== undefined) {
       inheritedKeyRemark = pData.keyRemark;
@@ -1794,6 +1794,29 @@ function toggleKeyListEditMode() {
   }
 }
 
+function getKeyCircleRank(keyItem) {
+  const name = String(keyItem?.name || "").trim();
+  const circleList = Array.isArray(CONFIG?.CIRCLE_NUMBERS) ? CONFIG.CIRCLE_NUMBERS : [];
+  for (let i = 0; i < circleList.length; i++) {
+    if (name.startsWith(circleList[i])) return i;
+  }
+  const leadNumMatch = name.match(/^(\d+)/);
+  if (leadNumMatch) {
+    const n = parseInt(leadNumMatch[1], 10);
+    if (n >= 1 && n <= circleList.length) return n - 1;
+    return circleList.length + n;
+  }
+  return circleList.length + 999;
+}
+
+function sortKeysByCircleOrder(keysArray) {
+  if (!Array.isArray(keysArray)) return [];
+  return keysArray
+    .map((item, origIdx) => ({ item, origIdx, rank: getKeyCircleRank(item) }))
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.origIdx - b.origIdx))
+    .map(entry => entry.item);
+}
+
 function addKeyItem() {
   const input = document.getElementById("new-key-name");
   let rawName = input.value.trim();
@@ -1810,6 +1833,7 @@ function addKeyItem() {
     name: rawName,
     status: "OK"
   });
+  APP_STATE.currentLogData.keys = sortKeysByCircleOrder(APP_STATE.currentLogData.keys);
   input.value = "";
   renderKeysGrid(true);
   updateWordPageEstimate();
@@ -1818,6 +1842,7 @@ function addKeyItem() {
 function removeKeyItem(idx) {
   if (!confirm(`確定要刪除「${APP_STATE.currentLogData.keys[idx].name}」嗎？`)) return;
   APP_STATE.currentLogData.keys.splice(idx, 1);
+  APP_STATE.currentLogData.keys = sortKeysByCircleOrder(APP_STATE.currentLogData.keys);
   renderKeysGrid(true);
   updateWordPageEstimate();
 }
@@ -2706,6 +2731,9 @@ async function saveDutyLog() {
       }, { merge: true });
     }
 
+    if (Array.isArray(data.keys)) {
+      data.keys = sortKeysByCircleOrder(data.keys);
+    }
     await db.collection("duty_logs").doc(docId).set(data);
 
     await db.collection("supervisor_reports").doc(docId).set({
