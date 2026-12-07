@@ -5375,16 +5375,13 @@ function computeTrendWindDeg(hourly, fallbackDeg) {
   return ((avgDeg % 360) + 360) % 360;
 }
 
-// 航機逆風起降邏輯：
-// 跑道 05 方向（約 050° 東北向）航機逆風面迎向約 050°（風從約 050° 吹來，即東北風/北風區間）
-// 跑道 23 方向（約 230° 西南向）航機逆風面迎向約 230°（風從約 230° 吹來，即西南風/南風區間）
-// 透過計算風向向量在 050° 與 230° 軸向的逆風分量（cos(windDeg - runwayHeading)），分量較大者為逆風起降方向
 function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
   const overrideMode = APP_STATE.runwayOverride || "auto";
-  if (overrideMode === "05方向" || overrideMode === "23方向") {
+  if (overrideMode === "05端" || overrideMode === "23端" || overrideMode === "05方向" || overrideMode === "23方向") {
+    const normalizedManual = (overrideMode === "05端" || overrideMode === "05方向") ? "05端" : "23端";
     return {
-      runwayText: overrideMode,
-      badgeText: `塔台指定：${overrideMode}`,
+      runwayText: normalizedManual,
+      badgeText: `塔台指定：${normalizedManual}`,
       isManual: true
     };
   }
@@ -5394,15 +5391,15 @@ function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
     : null;
   const norm = ((Number(trendDeg ?? 0) % 360) + 360) % 360;
 
-  // 計算吹向（To）與逆風分量：windDeg 為「風從哪裡吹來」
-  // 05 跑道航向 050°：逆風分量 = cos((norm - 50) * pi / 180)
-  // 23 跑道航向 230°：逆風分量 = cos((norm - 230) * pi / 180)
+  // 依桃園機場全區配置圖與逆風起降邏輯：
+  // 05 端（西南側跑道頭，航機從 05 端起降）：風由偏東北/北吹來（接近 050°）時，逆風分量較大
+  // 23 端（東北側跑道頭，航機從 23 端起降）：風由偏西南/南吹來（接近 230°）時，逆風分量較大
   const rad05 = ((norm - 50) * Math.PI) / 180;
   const rad23 = ((norm - 230) * Math.PI) / 180;
   const headwind05 = Math.cos(rad05);
   const headwind23 = Math.cos(rad23);
 
-  const inferred = headwind05 >= headwind23 ? "05方向" : "23方向";
+  const inferred = headwind05 >= headwind23 ? "05端" : "23端";
   const isLightWind = speedKt !== null && speedKt <= 5;
 
   if (isLightWind) {
@@ -5424,8 +5421,8 @@ function setRunwayDirectionOverride(mode) {
   APP_STATE.runwayOverride = mode;
   const map = {
     auto: "btn-runway-auto",
-    "05方向": "btn-runway-05",
-    "23方向": "btn-runway-23"
+    "05端": "btn-runway-05",
+    "23端": "btn-runway-23"
   };
 
   Object.entries(map).forEach(([k, id]) => {
