@@ -5377,8 +5377,20 @@ function computeTrendWindDeg(hourly, fallbackDeg) {
 
 function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
   const overrideMode = APP_STATE.runwayOverride || "auto";
-  if (overrideMode === "05端" || overrideMode === "23端" || overrideMode === "05方向" || overrideMode === "23方向") {
-    const normalizedManual = (overrideMode === "05端" || overrideMode === "05方向") ? "05端" : "23端";
+  if (
+    overrideMode === "05端起降" ||
+    overrideMode === "23端起降" ||
+    overrideMode === "05端" ||
+    overrideMode === "23端" ||
+    overrideMode === "05方向" ||
+    overrideMode === "23方向"
+  ) {
+    const is05 = (
+      overrideMode === "05端起降" ||
+      overrideMode === "05端" ||
+      overrideMode === "05方向"
+    );
+    const normalizedManual = is05 ? "05端起降" : "23端起降";
     return {
       runwayText: normalizedManual,
       badgeText: `塔台指定：${normalizedManual}`,
@@ -5392,14 +5404,14 @@ function resolveRunwayDirectionInfo(trendDeg, windKt, curTempC) {
   const norm = ((Number(trendDeg ?? 0) % 360) + 360) % 360;
 
   // 依桃園機場全區配置圖與逆風起降邏輯：
-  // 05 端（西南側跑道頭，航機從 05 端起降）：風由偏東北/北吹來（接近 050°）時，逆風分量較大
-  // 23 端（東北側跑道頭，航機從 23 端起降）：風由偏西南/南吹來（接近 230°）時，逆風分量較大
+  // 05端起降（西南側跑道頭起降，航機朝約 050° 方向操作）：風由偏東北/北吹來（接近 050°）時，逆風分量較大
+  // 23端起降（東北側跑道頭起降，航機朝約 230° 方向操作）：風由偏西南/南吹來（接近 230°）時，逆風分量較大
   const rad05 = ((norm - 50) * Math.PI) / 180;
   const rad23 = ((norm - 230) * Math.PI) / 180;
   const headwind05 = Math.cos(rad05);
   const headwind23 = Math.cos(rad23);
 
-  const inferred = headwind05 >= headwind23 ? "05端" : "23端";
+  const inferred = headwind05 >= headwind23 ? "05端起降" : "23端起降";
   const isLightWind = speedKt !== null && speedKt <= 5;
 
   if (isLightWind) {
@@ -5421,8 +5433,8 @@ function setRunwayDirectionOverride(mode) {
   APP_STATE.runwayOverride = mode;
   const map = {
     auto: "btn-runway-auto",
-    "05端": "btn-runway-05",
-    "23端": "btn-runway-23"
+    "05端起降": "btn-runway-05",
+    "23端起降": "btn-runway-23"
   };
 
   Object.entries(map).forEach(([k, id]) => {
