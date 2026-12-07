@@ -2142,26 +2142,55 @@ function removeAiPreviewImage() {
 }
 
 async function getAvailableGeminiModels(apiKey) {
+  const blockedPatterns = [
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+    "gemini-1.0-pro",
+    "gemini-pro",
+    "embedding",
+    "imagen",
+    "veo",
+    "lyria",
+    "aqa",
+    "bison",
+    "gecko"
+  ];
+
+  const isDeprecatedOrNonText = (name) => {
+    const lower = String(name || "").toLowerCase();
+    return blockedPatterns.some(pat => lower.includes(pat));
+  };
+
   try {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
     const data = await res.json();
     if (data.models && Array.isArray(data.models)) {
       const valid = data.models
-        .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes("generateContent"))
-        .map(m => m.name.replace("models/", ""));
+        .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+        .map(m => m.name.replace(/^models\//, ""))
+        .filter(name => !isDeprecatedOrNonText(name));
 
-      const priority = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-flash-latest"];
+      const priority = [
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-flash-latest"
+      ];
       const sorted = [];
-      priority.forEach(p => { if (valid.includes(p)) sorted.push(p); });
-      valid.forEach(v => {
-        if (!sorted.includes(v) && v.includes("gemini") && v.includes("flash")) sorted.push(v);
+      priority.forEach(p => {
+        if (valid.includes(p) && !sorted.includes(p)) sorted.push(p);
       });
-      if (sorted.length > 0) return sorted;
+      valid.forEach(v => {
+        if (!sorted.includes(v) && v.includes("gemini") && (v.includes("flash") || v.includes("2.5") || v.includes("3."))) {
+          sorted.push(v);
+        }
+      });
+      if (sorted.length > 0) return sorted.slice(0, 4);
     }
   } catch (e) {
     console.warn("動態獲取模型清單失敗，使用備用清單:", e);
   }
-  return ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+  return ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-flash-latest"];
 }
 
 async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
