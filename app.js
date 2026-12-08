@@ -183,6 +183,80 @@ async function writeAuditLog(category, actionLabel, targetId, detailText, extraM
   }
 }
 
+// ============================================================================
+// === [第一階段強化] 多裝置登入紀錄、新裝置偵測與高敏感操作二次確認 ===
+// ============================================================================
+function parseSourceFingerprintParts(fpStr) {
+  const parts = String(fpStr || "").split("|");
+  return {
+    deviceId: (parts[0] || "DEV_UNKNOWN").trim(),
+    deviceType: (parts[1] || "Unknown").trim(),
+    platform: (parts[2] || "UnknownOS").trim(),
+    screen: (parts[3] || "0x0").trim(),
+    raw: String(fpStr || "").trim()
+  };
+}
+
+async function recordAndCheckTrustedDevice(uid, fpStr) {
+  const parsed = parseSourceFingerprintParts(fpStr);
+  if (!uid || !parsed.deviceId) return { isNewDevice: false, parsed };
+
+  try {
+    const devRef = db.collection("users").doc(uid).collection("trusted_devices").doc(parsed.deviceId);
+    const snap = await devRef.get();
+    const isNewDevice = !snap.exists;
+    const prevCount = snap.exists ? Number(snap.data()?.loginCount || 0) : 0;
+
+    await devRef.set({
+      deviceId: parsed.deviceId,
+      deviceType: parsed.deviceType,
+      platform: parsed.platform,
+      screen: parsed.screen,
+      sourceFingerprint: parsed.raw,
+      status: "trusted",
+      loginCount: prevCount + 1,
+      firstSeenAt: snap.exists && snap.data()?.firstSeenAt
+        ? snap.data().firstSeenAt
+        : firebase.firestore.FieldValue.serverTimestamp(),
+      lastSeenAt: firebase.firestore.FieldValue.serverTimestamp(),
+      lastSeenStr: new Date().toLocaleString("zh-TW")
+    }, { merge: true });
+
+    return { isNewDevice, parsed };
+  } catch (err) {
+    console.warn("記錄來源裝置略過:", err);
+    return { isNewDevice: false, parsed };
+  }
+}
+
+async function confirmHighSensitivityAction(actionTitle, detailText, targetId = "SYSTEM", requireKeyword = "") {
+  const promptMsg = requireKeyword
+    ? `【高敏感操作二次確認】\n動作：${actionTitle}\n說明：${detailText}\n\n請輸入「${requireKeyword}」以確認執行：`
+    : `【高敏感操作二次確認】\n動作：${actionTitle}\n說明：${detailText}\n\n請再次確認是否執行此操作？`;
+
+  if (requireKeyword) {
+    const typed = prompt(promptMsg);
+    if (typed === null) {
+      await writeAuditLog("EXPORT_ADMIN", `取消高敏感操作(${actionTitle})`, targetId, `使用者取消輸入確認字詞：${detailText}`, { resultStatus: "CANCELLED" });
+      return false;
+    }
+    if (typed.trim() !== requireKeyword) {
+      alert(`確認字詞不符，已取消「${actionTitle}」。`);
+      await writeAuditLog("EXPORT_ADMIN", `二次確認未通過(${actionTitle})`, targetId, `輸入字詞不符：${detailText}`, { resultStatus: "DENIED" });
+      return false;
+    }
+    return true;
+  }
+
+  const ok = confirm(promptMsg);
+  if (!ok) {
+    await writeAuditLog("EXPORT_ADMIN", `取消高敏感操作(${actionTitle})`, targetId, `使用者取消確認：${detailText}`, { resultStatus: "CANCELLED" });
+    return false;
+  }
+  return true;
+}
+
+
 async function compressImageToDataUrl(file, maxWidth = 800, quality = 0.78) {
   let targetBlob = file;
   const fileNameLower = (file.name || "").toLowerCase();
@@ -703,14 +777,34 @@ async function handleLogin(e) {
 }
 
 async function sendOTPToUser(email) {
-  const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
-    method: "POST",
-    body: JSON.stringify({ action: "send_otp", email: email })
-  });
-  const data = await res.json();
-  if (!data.success) {
-    throw new Error(data.message || "無法寄送雙因子驗證碼");
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new Error("缺少收件信箱");
   }
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+        method: "POST",
+        body: JSON.stringify({ action: "send_otp", email: cleanEmail })
+      });
+      if (!res.ok) {
+        throw new Error(`驗證服務回應異常 (HTTP ${res.status})`);
+      }
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(data.message || "無法寄送雙因子驗證碼");
+      }
+      return data;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 600));
+      }
+    }
+  }
+  throw new Error(lastErr?.message || "無法寄送雙因子驗證碼");
 }
 
 async function resendOTP() {
@@ -827,7 +921,22 @@ async function finishEnteringWorkspace(isRestoredSession = false) {
   initAiPasteListener();
 
   if (!isRestoredSession) {
-    await writeAuditLog("AUTH", "登入驗證通過", p.uid, `${p.dept} ${p.name} 完成 2FA 登入並同意稽核聲明`);
+    const fp = getSourceFingerprint();
+    const devCheck = await recordAndCheckTrustedDevice(p.uid, fp);
+    await writeAuditLog(
+      "AUTH",
+      devCheck.isNewDevice ? "登入驗證通過(新來源裝置)" : "登入驗證通過",
+      p.uid,
+      `${p.dept} ${p.name} 完成 2FA 登入並同意稽核聲明${devCheck.isNewDevice ? `｜首次使用來源裝置：${fp}` : ""}`
+    );
+    if (devCheck.isNewDevice) {
+      setTimeout(() => {
+        alert(`偵測到您的帳號於新來源裝置／瀏覽器登入：
+${fp}
+
+系統已記錄此裝置至您的帳號軌跡；若非您本人操作，請立即登出並通知管理員。`);
+      }, 150);
+    }
   }
 
   const curShiftInfo = getCurrentShiftInfo();
@@ -3828,6 +3937,14 @@ async function batchExportSelected() {
     alert("ZIP 壓縮元件尚未載入完成，請重新整理網頁後再試！");
     return;
   }
+  if (APP_STATE.selectedBatchIds.size >= 3) {
+    const confirmed = await confirmHighSensitivityAction(
+      "批次打包匯出多筆歷史日誌",
+      `您目前已勾選 ${APP_STATE.selectedBatchIds.size} 筆班別日誌，確定要打包匯出為 ZIP 檔案嗎？`,
+      `BATCH_${APP_STATE.selectedBatchIds.size}`
+    );
+    if (!confirmed) return;
+  }
 
   showLoader(`正在產生 ${APP_STATE.selectedBatchIds.size} 份 Word 並打包壓縮為 ZIP...`);
   try {
@@ -4151,6 +4268,13 @@ async function unlockSpecificAccount(email) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!cleanEmail) return;
 
+  const confirmed = await confirmHighSensitivityAction(
+    "解除帳號安全鎖定",
+    `即將解除「${cleanEmail}」的登入／驗證碼連續錯誤鎖定狀態。`,
+    cleanEmail
+  );
+  if (!confirmed) return;
+
   showLoader(`正在解除 ${cleanEmail} 的鎖定...`);
   try {
     const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
@@ -4179,7 +4303,17 @@ async function adminManualUnlockAccount() {
 }
 
 async function updateAutoAuditNotifySetting() {
-  const checked = document.getElementById("toggle-auto-audit-notify").checked;
+  const el = document.getElementById("toggle-auto-audit-notify");
+  const checked = el.checked;
+  const confirmed = await confirmHighSensitivityAction(
+    "切換 AI 每 5 分鐘自動稽核通報",
+    `即將將「AI 每 5 分鐘自動稽核通報」設為：${checked ? "開啟" : "關閉"}。`,
+    "settings/global"
+  );
+  if (!confirmed) {
+    el.checked = !checked;
+    return;
+  }
   await db.collection("settings").doc("global").set({ autoAuditNotify: checked }, { merge: true });
   APP_STATE.autoAuditNotify = checked;
   await writeAuditLog("EXPORT_ADMIN", "切換 AI 每 5 分鐘自動稽核通報", "settings/global", `AI 自動稽核通報：${checked ? "開啟" : "關閉"}`);
@@ -4244,7 +4378,17 @@ async function adminSaveShiftStaffName() {
 }
 
 async function updateHistoryEditSetting() {
-  const checked = document.getElementById("toggle-allow-history-edit").checked;
+  const el = document.getElementById("toggle-allow-history-edit");
+  const checked = el.checked;
+  const confirmed = await confirmHighSensitivityAction(
+    "切換歷史日誌修改權限",
+    `即將將「測試階段開放修改歷史日誌」設為：${checked ? "開啟" : "關閉（正式保護）"}。`,
+    "settings/global"
+  );
+  if (!confirmed) {
+    el.checked = !checked;
+    return;
+  }
   await db.collection("settings").doc("global").set({ allowHistoryEdit: checked }, { merge: true });
   APP_STATE.allowHistoryEdit = checked;
   await writeAuditLog(
@@ -4312,6 +4456,14 @@ async function adminSaveGeminiApiKey() {
     alert("請輸入有效的 Gemini API Key！");
     return;
   }
+
+  const confirmed = await confirmHighSensitivityAction(
+    "更新全體共用 Gemini API Key",
+    "此變更將影響全體同仁的 AI 辨識通道，請確認已輸入正確金鑰。",
+    "settings/global",
+    "確認更新"
+  );
+  if (!confirmed) return;
   showLoader("正在將共用 Gemini API Key 儲存至 Firebase...");
   try {
     await db.collection("settings").doc("global").set({ geminiApiKey: newKey }, { merge: true });
@@ -4387,12 +4539,33 @@ async function saveReportUnitsToFirestore(auditDetail = "更新常用通報單�
 }
 
 async function updateAutoApproveSetting() {
-  const checked = document.getElementById("toggle-auto-approve").checked;
+  const el = document.getElementById("toggle-auto-approve");
+  const checked = el.checked;
+  const confirmed = await confirmHighSensitivityAction(
+    "切換工程處信箱免審核開關",
+    `即將將「@taoyuan-airport.com 工程處信箱免審核」設為：${checked ? "開啟" : "關閉"}。`,
+    "settings/global"
+  );
+  if (!confirmed) {
+    el.checked = !checked;
+    return;
+  }
   await db.collection("settings").doc("global").set({ autoApproveStaff: checked }, { merge: true });
   await writeAuditLog("EXPORT_ADMIN", "切換工程處免審核開關", "settings/global", `工程處信箱免審核：${checked ? "開啟" : "關閉"}`);
 }
 
 async function adminUpdateUser(uid, updates) {
+  const hasRoleOrStatus = Object.prototype.hasOwnProperty.call(updates || {}, "role") ||
+    Object.prototype.hasOwnProperty.call(updates || {}, "status");
+  if (hasRoleOrStatus) {
+    const confirmed = await confirmHighSensitivityAction(
+      "變更使用者權限或審核狀態",
+      `目標帳號 ID：${uid}
+異動內容：${JSON.stringify(updates)}`,
+      uid
+    );
+    if (!confirmed) return;
+  }
   showLoader("更新使用者權限...");
   await db.collection("users").doc(uid).update(updates);
   await writeAuditLog("ROSTER_USER", "管理員更新人員權限/審核", uid, JSON.stringify(updates));
