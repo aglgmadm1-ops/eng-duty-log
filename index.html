@@ -539,20 +539,12 @@
                 <div>
                   <div class="flex flex-wrap items-center gap-2">
                     <i class="fa-solid fa-wand-magic-sparkles text-indigo-600"></i>
-                    <span class="text-sm font-bold text-indigo-950">AI 智慧辨識匯入前一班通報事件</span>
+                    <span class="text-sm font-bold text-indigo-950">AI 文字辨識匯入前一班通報事件</span>
                     <span id="ai-firebase-key-badge" class="text-[11px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800">雲端共用金鑰已就緒</span>
                   </div>
-                  <p class="text-xs text-indigo-700 mt-0.5">支援「截圖辨識」（拖曳、上傳或按 <kbd class="px-1.5 py-0.5 bg-white border rounded text-[10px] font-mono">Ctrl+V</kbd> 貼圖）或「貼上文字辨識」，自動分類已結案／未結案。</p>
+                  <p class="text-xs text-indigo-700 mt-0.5">直接貼上前一班日誌文字或通報內容，自動分類「已結案／未結案」；若 AI 忙碌將自動啟動本機快速拆條目保底。</p>
                 </div>
                 <div class="flex items-center gap-3">
-                  <div class="inline-flex bg-white border border-indigo-200 rounded-lg p-0.5 text-xs font-bold">
-                    <button type="button" id="ai-mode-tab-image" onclick="switchAiInputMode('image')" class="px-2.5 py-1 rounded-md bg-indigo-600 text-white transition">
-                      <i class="fa-solid fa-image mr-1"></i>截圖辨識
-                    </button>
-                    <button type="button" id="ai-mode-tab-text" onclick="switchAiInputMode('text')" class="px-2.5 py-1 rounded-md text-indigo-700 hover:bg-indigo-50 transition">
-                      <i class="fa-solid fa-file-lines mr-1"></i>貼上文字辨識
-                    </button>
-                  </div>
                   <button type="button" onclick="toggleLocalKeyOverride()" class="text-xs text-indigo-700 hover:underline font-semibold">
                     <i class="fa-solid fa-key mr-1"></i>臨時切換本機金鑰
                   </button>
@@ -565,38 +557,12 @@
                 <button type="button" onclick="clearLocalOverrideKey()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg">恢復雲端共用</button>
               </div>
 
-              <div id="ai-image-mode-panel" class="space-y-2.5">
-                <div id="ai-drop-zone" onclick="document.getElementById('ai-file-input').click()"
-                  class="border-2 border-dashed border-indigo-300 hover:border-indigo-500 bg-white/80 rounded-xl p-5 text-center cursor-pointer transition">
-                  <input type="file" id="ai-file-input" accept="image/*,.heic,.heif" class="hidden" onchange="handleAiImageOcrUpload(event)" />
-                  <div class="space-y-1.5">
-                    <i class="fa-solid fa-cloud-arrow-up text-2xl text-indigo-500"></i>
-                    <p class="text-xs sm:text-sm font-bold text-slate-700">點擊選擇前一班日誌截圖、拖曳至此，或直接 Ctrl+V 貼上</p>
-                    <p class="text-[11px] text-slate-400">自動辨識「已結案」與「未結案」條目，缺少欄位自動補「(未填寫)」</p>
-                  </div>
-                </div>
-
-                <div id="ai-preview-box" class="hidden space-y-2.5">
-                  <div class="relative rounded-xl overflow-hidden border border-indigo-200 bg-slate-900 flex justify-center max-h-64">
-                    <img id="ai-image-preview" src="" alt="截圖預覽" class="object-contain max-h-64 w-auto" />
-                    <button type="button" onclick="removeAiPreviewImage()" class="absolute top-2 right-2 bg-black/70 hover:bg-black text-white rounded-full w-7 h-7 flex items-center justify-center transition" title="移除圖片">
-                      <i class="fa-solid fa-xmark text-sm"></i>
-                    </button>
-                  </div>
-                  <button type="button" id="btn-start-ai-scan" onclick="startAiDutyOcrScan()"
-                    class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-bold rounded-xl shadow transition flex items-center justify-center gap-2">
-                    <i class="fa-solid fa-robot"></i>
-                    <span id="btn-ai-scan-text">開始進行 AI 截圖辨識</span>
-                  </button>
-                </div>
-              </div>
-
-              <div id="ai-text-mode-panel" class="hidden space-y-2.5">
+              <div id="ai-text-mode-panel" class="space-y-2.5">
                 <textarea id="ai-raw-text-input" rows="6"
                   placeholder="請直接貼上前一班日誌複製的文字、群組通報內容或交接紀錄...&#10;例如：&#10;已結案：&#10;11/28 0910L，航務處通報，512機坪燈具異常，已派工修復完成。&#10;未結案：&#10;11/28 1500L，OCC通報，W2滑行道中線燈待查測。"
                   class="w-full p-3 text-xs sm:text-sm border border-indigo-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 outline-none leading-relaxed"></textarea>
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="text-[11px] text-slate-500">AI 會自動整理句型、區分「已結案／未結案」，缺少欄位自動補「(未填寫)」。</span>
+                  <span id="ai-text-status-hint" class="text-[11px] text-slate-500">自動區分「已結案／未結案」；逾時或忙碌時自動啟用本機保底整理。</span>
                   <button type="button" id="btn-start-ai-text-scan" onclick="startAiTextParseScan()"
                     class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-bold rounded-xl shadow transition flex items-center justify-center gap-2">
                     <i class="fa-solid fa-wand-magic-sparkles"></i>
@@ -1084,7 +1050,7 @@
         <div class="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 class="font-bold text-sm text-indigo-950"><i class="fa-solid fa-key mr-1.5 text-indigo-600"></i>全體同仁共用 Gemini AI 圖片辨識金鑰設定</h3>
+              <h3 class="font-bold text-sm text-indigo-950"><i class="fa-solid fa-key mr-1.5 text-indigo-600"></i>全體同仁共用 Gemini AI 文字辨識金鑰設定</h3>
               <p class="text-xs text-indigo-700 mt-0.5">金鑰已加密遮罩保護，儲存後全體同仁皆可直接辨識。</p>
             </div>
             <span id="admin-key-status-tag" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800 whitespace-nowrap">已設定雲端金鑰</span>
