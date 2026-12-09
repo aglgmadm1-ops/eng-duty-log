@@ -500,9 +500,14 @@
             <div class="bg-slate-50 p-3 rounded-lg border border-slate-200">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <span class="font-bold text-sm text-slate-800">土木 3 號回報內容 <span class="text-xs font-normal text-indigo-700">（編輯框寬度已鎖定為 Word 粗外框實際寬度，所視即所得）</span></span>
-                <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded">
-                  <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
-                </button>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" onclick="autoFormatReport('civil')" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded">
+                    <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>一鍵整理排版
+                  </button>
+                  <button type="button" onclick="enhancedFormatCivilReport()" class="edit-only-btn hidden text-xs px-2.5 py-1 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded" title="將 (1) 接續於前方大項次後方排列，若 (2) 或 (3) 超出日誌寬度則自動換行">
+                    <i class="fa-solid fa-sparkles mr-1"></i>強化排版
+                  </button>
+                </div>
               </div>
               <div class="overflow-x-auto">
                 <textarea id="report-civil" rows="6" style="width: 695px; max-width: 100%; font-size: 13.5px; line-height: 1.45;" placeholder="可由監造頁籤自動帶入，或直接貼上信件內容後按一鍵整理排版..." class="log-input p-2.5 border-2 border-slate-400 rounded bg-white font-sans"></textarea>
@@ -654,7 +659,7 @@
                   <input type="text" id="evt-unit-custom" placeholder="輸入單位名稱" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
                 </div>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label class="block text-xs text-slate-600 mb-0.5">4. 通報事項</label>
                   <input type="text" id="evt-desc" placeholder="例：514機坪後方有碎石" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
@@ -662,6 +667,10 @@
                 <div>
                   <label class="block text-xs text-slate-600 mb-0.5">5. 處理進度</label>
                   <input type="text" id="evt-status" placeholder="例：已通知廠商處理" class="w-full px-2.5 py-1.5 text-sm border rounded bg-white" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-600 mb-0.5">6. 備註 <span class="text-[11px] text-amber-700 font-semibold">（不會顯示在值班日誌中）</span></label>
+                  <input type="text" id="evt-note" placeholder="例：電話通報／XXX Line群組通報（滑鼠移至未結案浮動顯示）" class="w-full px-2.5 py-1.5 text-sm border border-amber-300 rounded bg-amber-50/40" />
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-3">
@@ -677,6 +686,31 @@
                   <i class="fa-solid fa-plus mr-1"></i>加入事件清單
                 </button>
               </div>
+            </div>
+
+            <!-- 臨時通報事件關鍵字搜尋（支援搜尋歷史日誌哪一天有相關案件） -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="text-xs font-bold text-slate-800">
+                  <i class="fa-solid fa-magnifying-glass mr-1.5 text-indigo-600"></i>臨時通報事件關鍵字搜尋（查找歷史日誌哪一天有相關案件）
+                </div>
+                <span id="evt-search-status" class="text-[11px] text-slate-500">輸入關鍵字可搜尋歷史日誌與目前班別案件</span>
+              </div>
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input type="text" id="evt-history-keyword"
+                  onkeydown="if(event.key==='Enter'){event.preventDefault();searchIncidentEventsHistory();}"
+                  placeholder="輸入關鍵字（例如：D17、521、磁鎖、OCC、Line群組、電話通報）..."
+                  class="flex-1 px-3 py-1.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 outline-none" />
+                <button type="button" onclick="searchIncidentEventsHistory()"
+                  class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-2xs transition whitespace-nowrap">
+                  <i class="fa-solid fa-magnifying-glass mr-1"></i>搜尋歷史日誌
+                </button>
+                <button type="button" onclick="clearIncidentEventSearch()"
+                  class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs sm:text-sm font-bold rounded-lg transition whitespace-nowrap">
+                  清除搜尋
+                </button>
+              </div>
+              <div id="evt-history-search-results" class="hidden bg-white border border-indigo-200 rounded-lg p-3 space-y-2 max-h-72 overflow-y-auto"></div>
             </div>
 
             <!-- 已結案清單 -->
