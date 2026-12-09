@@ -21,10 +21,36 @@
 <body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
 
   <!-- 全域載入遮罩 -->
-  <div id="global-loader" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-center text-white">
+  <div id="global-loader" class="fixed inset-0 bg-slate-900/85 backdrop-blur-sm z-50 flex flex-col items-center justify-center text-white">
     <div class="animate-spin rounded-full h-12 w-12 border-4 border-sky-400 border-t-transparent mb-3"></div>
-    <p id="loader-text" class="text-sm font-medium tracking-wider">系統處理中，請稍候...</p>
+    <p id="loader-text" class="text-sm font-medium tracking-wider">正在恢復登入狀態...</p>
   </div>
+  <script>
+    (function () {
+      try {
+        var raw = sessionStorage.getItem("tya_duty_2fa_trust_v1") || localStorage.getItem("tya_duty_2fa_trust_persist_v1");
+        var hasTrust = false;
+        if (raw) {
+          var t = JSON.parse(raw);
+          if (t && t.email && t.verifiedAt && (Date.now() - Number(t.verifiedAt)) < (12 * 60 * 60 * 1000)) {
+            hasTrust = true;
+          }
+        }
+        var loader = document.getElementById("global-loader");
+        var authSec = document.getElementById("view-auth");
+        if (!hasTrust) {
+          if (loader) { loader.classList.add("hidden"); loader.classList.remove("flex"); }
+          if (authSec) { authSec.classList.remove("hidden"); }
+        }
+      } catch (e) {
+        var loaderErr = document.getElementById("global-loader");
+        var authErr = document.getElementById("view-auth");
+        if (loaderErr) { loaderErr.classList.add("hidden"); loaderErr.classList.remove("flex"); }
+        if (authErr) { authErr.classList.remove("hidden"); }
+      }
+    })();
+  </script>
+
 
   <!-- 頂部導覽列 -->
   <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
@@ -74,7 +100,7 @@
   <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5">
 
     <!-- ==================== [區塊 A] 登入與註冊畫面 ==================== -->
-    <section id="view-auth" class="max-w-md mx-auto bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden mt-6">
+    <section id="view-auth" class="max-w-md mx-auto bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden mt-6 hidden">
       <div class="flex border-b border-slate-200">
         <button id="tab-login" onclick="toggleAuthMode('login')" class="flex-1 py-3 font-bold text-sky-600 border-b-2 border-sky-600 bg-sky-50/50">帳號登入</button>
         <button id="tab-register" onclick="toggleAuthMode('register')" class="flex-1 py-3 font-bold text-slate-500 hover:text-slate-700">申請註冊</button>
