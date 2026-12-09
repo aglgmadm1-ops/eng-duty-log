@@ -183,80 +183,6 @@ async function writeAuditLog(category, actionLabel, targetId, detailText, extraM
   }
 }
 
-// ============================================================================
-// === [第一階段強化] 多裝置登入紀錄、新裝置偵測與高敏感操作二次確認 ===
-// ============================================================================
-function parseSourceFingerprintParts(fpStr) {
-  const parts = String(fpStr || "").split("|");
-  return {
-    deviceId: (parts[0] || "DEV_UNKNOWN").trim(),
-    deviceType: (parts[1] || "Unknown").trim(),
-    platform: (parts[2] || "UnknownOS").trim(),
-    screen: (parts[3] || "0x0").trim(),
-    raw: String(fpStr || "").trim()
-  };
-}
-
-async function recordAndCheckTrustedDevice(uid, fpStr) {
-  const parsed = parseSourceFingerprintParts(fpStr);
-  if (!uid || !parsed.deviceId) return { isNewDevice: false, parsed };
-
-  try {
-    const devRef = db.collection("users").doc(uid).collection("trusted_devices").doc(parsed.deviceId);
-    const snap = await devRef.get();
-    const isNewDevice = !snap.exists;
-    const prevCount = snap.exists ? Number(snap.data()?.loginCount || 0) : 0;
-
-    await devRef.set({
-      deviceId: parsed.deviceId,
-      deviceType: parsed.deviceType,
-      platform: parsed.platform,
-      screen: parsed.screen,
-      sourceFingerprint: parsed.raw,
-      status: "trusted",
-      loginCount: prevCount + 1,
-      firstSeenAt: snap.exists && snap.data()?.firstSeenAt
-        ? snap.data().firstSeenAt
-        : firebase.firestore.FieldValue.serverTimestamp(),
-      lastSeenAt: firebase.firestore.FieldValue.serverTimestamp(),
-      lastSeenStr: new Date().toLocaleString("zh-TW")
-    }, { merge: true });
-
-    return { isNewDevice, parsed };
-  } catch (err) {
-    console.warn("記錄來源裝置略過:", err);
-    return { isNewDevice: false, parsed };
-  }
-}
-
-async function confirmHighSensitivityAction(actionTitle, detailText, targetId = "SYSTEM", requireKeyword = "") {
-  const promptMsg = requireKeyword
-    ? `【高敏感操作二次確認】\n動作：${actionTitle}\n說明：${detailText}\n\n請輸入「${requireKeyword}」以確認執行：`
-    : `【高敏感操作二次確認】\n動作：${actionTitle}\n說明：${detailText}\n\n請再次確認是否執行此操作？`;
-
-  if (requireKeyword) {
-    const typed = prompt(promptMsg);
-    if (typed === null) {
-      await writeAuditLog("EXPORT_ADMIN", `取消高敏感操作(${actionTitle})`, targetId, `使用者取消輸入確認字詞：${detailText}`, { resultStatus: "CANCELLED" });
-      return false;
-    }
-    if (typed.trim() !== requireKeyword) {
-      alert(`確認字詞不符，已取消「${actionTitle}」。`);
-      await writeAuditLog("EXPORT_ADMIN", `二次確認未通過(${actionTitle})`, targetId, `輸入字詞不符：${detailText}`, { resultStatus: "DENIED" });
-      return false;
-    }
-    return true;
-  }
-
-  const ok = confirm(promptMsg);
-  if (!ok) {
-    await writeAuditLog("EXPORT_ADMIN", `取消高敏感操作(${actionTitle})`, targetId, `使用者取消確認：${detailText}`, { resultStatus: "CANCELLED" });
-    return false;
-  }
-  return true;
-}
-
-
 async function compressImageToDataUrl(file, maxWidth = 800, quality = 0.78) {
   let targetBlob = file;
   const fileNameLower = (file.name || "").toLowerCase();
@@ -777,34 +703,14 @@ async function handleLogin(e) {
 }
 
 async function sendOTPToUser(email) {
-  const cleanEmail = String(email || "").trim().toLowerCase();
-  if (!cleanEmail) {
-    throw new Error("缺少收件信箱");
+  const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
+    method: "POST",
+    body: JSON.stringify({ action: "send_otp", email: email })
+  });
+  const data = await res.json();
+  if (!data.success) {
+    throw new Error(data.message || "無法寄送雙因子驗證碼");
   }
-
-  let lastErr = null;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
-        method: "POST",
-        body: JSON.stringify({ action: "send_otp", email: cleanEmail })
-      });
-      if (!res.ok) {
-        throw new Error(`驗證服務回應異常 (HTTP ${res.status})`);
-      }
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.message || "無法寄送雙因子驗證碼");
-      }
-      return data;
-    } catch (err) {
-      lastErr = err;
-      if (attempt < 2) {
-        await new Promise(resolve => setTimeout(resolve, 600));
-      }
-    }
-  }
-  throw new Error(lastErr?.message || "無法寄送雙因子驗證碼");
 }
 
 async function resendOTP() {
@@ -921,22 +827,7 @@ async function finishEnteringWorkspace(isRestoredSession = false) {
   initAiPasteListener();
 
   if (!isRestoredSession) {
-    const fp = getSourceFingerprint();
-    const devCheck = await recordAndCheckTrustedDevice(p.uid, fp);
-    await writeAuditLog(
-      "AUTH",
-      devCheck.isNewDevice ? "登入驗證通過(新來源裝置)" : "登入驗證通過",
-      p.uid,
-      `${p.dept} ${p.name} 完成 2FA 登入並同意稽核聲明${devCheck.isNewDevice ? `｜首次使用來源裝置：${fp}` : ""}`
-    );
-    if (devCheck.isNewDevice) {
-      setTimeout(() => {
-        alert(`偵測到您的帳號於新來源裝置／瀏覽器登入：
-${fp}
-
-系統已記錄此裝置至您的帳號軌跡；若非您本人操作，請立即登出並通知管理員。`);
-      }, 150);
-    }
+    await writeAuditLog("AUTH", "登入驗證通過", p.uid, `${p.dept} ${p.name} 完成 2FA 登入並同意稽核聲明`);
   }
 
   const curShiftInfo = getCurrentShiftInfo();
@@ -1541,7 +1432,11 @@ async function buildNewLogFromPrevious(dateStr, shiftType) {
     if (pData.events && Array.isArray(pData.events.open)) {
       inheritedOpenEvents = pData.events.open.map(evt => {
         const text = evt.text.startsWith("(續前班)") ? evt.text : `(續前班)${evt.text}`;
-        return { id: "evt_" + Date.now() + Math.random().toString(36).slice(2, 6), text };
+        return {
+          id: "evt_" + Date.now() + Math.random().toString(36).slice(2, 6),
+          text,
+          note: String(evt.note || "").trim()
+        };
       });
     }
   }
@@ -2105,6 +2000,87 @@ function autoFormatReport(type) {
   updateWordPageEstimate();
 }
 
+// 強化排版：
+// 將 (1) 接續於前方大項次（例如「一、...：」）後方同一行開始排列，不另起新行；
+// 若 (2) 或 (3) 接續後會超過日誌寬度，則自動換行另起一行。
+function smartFormatCivilReportEnhanced(raw) {
+  if (!raw) return "";
+  const rawLines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const resultLines = [];
+  const MAX_LINE_UNITS = 102;
+
+  let activeMajorIdx = -1;
+  let activeLineUnits = 0;
+
+  rawLines.forEach(line => {
+    if (/^[一二三四五六七八九十]+、/.test(line)) {
+      const majorHeading = line.replace(/\s*[：:]\s*$/, "：");
+      resultLines.push(majorHeading);
+      activeMajorIdx = resultLines.length - 1;
+      activeLineUnits = getVisualTextWidth(majorHeading);
+      return;
+    }
+
+    const normalizedLine = line
+      .replace(/[（\(]\s*(\d+)\s*[）\)]\s*/g, "||($1) ")
+      .replace(/\s*[：:]\s*/g, "：");
+
+    const parts = normalizedLine.split("||").map(p => p.trim()).filter(Boolean);
+
+    parts.forEach(part => {
+      const subMatch = part.match(/^\((\d+)\)\s*(.*)$/);
+      if (subMatch) {
+        const subNum = Number(subMatch[1]);
+        const subBody = subMatch[2].trim();
+        const subToken = `(${subNum}) ${subBody}`;
+
+        if (subNum === 1 && activeMajorIdx !== -1 && activeMajorIdx === resultLines.length - 1) {
+          const spacer = "  ";
+          const combined = `${resultLines[activeMajorIdx]}${spacer}${subToken}`;
+          resultLines[activeMajorIdx] = combined;
+          activeLineUnits = getVisualTextWidth(combined);
+        } else {
+          const lastLine = resultLines[resultLines.length - 1] || "";
+          const canAppendToCurrent =
+            lastLine.length > 0 &&
+            !/^[一二三四五六七八九十]+、/.test(lastLine) &&
+            (activeLineUnits + 2 + getVisualTextWidth(subToken) <= MAX_LINE_UNITS);
+
+          if (canAppendToCurrent) {
+            const spacer = "  ";
+            resultLines[resultLines.length - 1] = `${lastLine}${spacer}${subToken}`;
+            activeLineUnits += 2 + getVisualTextWidth(subToken);
+          } else {
+            resultLines.push(subToken);
+            activeLineUnits = getVisualTextWidth(subToken);
+          }
+        }
+      } else if (resultLines.length > 0 && !/^[一二三四五六七八九十]+、/.test(resultLines[resultLines.length - 1])) {
+        const lastIdx = resultLines.length - 1;
+        const prevText = resultLines[lastIdx].replace(/[。．;；\s]+$/, "");
+        const merged = `${prevText}；${part}`;
+        resultLines[lastIdx] = merged;
+        activeLineUnits = getVisualTextWidth(merged);
+      } else {
+        resultLines.push(part);
+        activeLineUnits = getVisualTextWidth(part);
+      }
+    });
+  });
+
+  return resultLines.join("\n");
+}
+
+function enhancedFormatCivilReport() {
+  const el = document.getElementById("report-civil");
+  if (!el) return;
+  el.value = smartFormatCivilReportEnhanced(el.value);
+  APP_STATE.currentLogData.supervisorReport.civil = el.value;
+  APP_STATE.currentLogData.supervisorReport.lastEditedBy = `值班人員：${APP_STATE.userProfile.name}`;
+  APP_STATE.currentLogData.supervisorReport.lastEditedAt = new Date().toLocaleString("zh-TW");
+  updateWordPageEstimate();
+}
+
 // ============================================================================
 // === AI 智慧辨識工作區（支援截圖辨識 ＋ 貼上文字辨識） ===
 // ============================================================================
@@ -2282,8 +2258,7 @@ async function getAvailableGeminiModels(apiKey) {
       const priority = [
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-3.8-flash",
-        "gemini-flash-latest"
+        "gemini-3.8-flash"
       ];
       const sorted = [];
       priority.forEach(p => {
@@ -2299,7 +2274,7 @@ async function getAvailableGeminiModels(apiKey) {
   } catch (e) {
     console.warn("動態獲取模型清單失敗，使用備用清單:", e);
   }
-  return ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-flash-latest"];
+  return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.8-flash"];
 }
 
 async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
@@ -2308,39 +2283,52 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
 
   for (let i = 0; i < candidateModels.length; i++) {
     const modelName = candidateModels[i];
-    if (onProgress) onProgress(modelName, i + 1, candidateModels.length);
+    if (onProgress) onProgress("AI 辨識中", i + 1, candidateModels.length);
 
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: partsPayload }],
-          generationConfig: {
-            temperature: 0.1,
-            maxOutputTokens: 8192,
-            response_mime_type: "application/json"
-          }
-        })
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
+      let response;
+      try {
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: partsPayload }],
+            generationConfig: {
+              temperature: 0.1,
+              maxOutputTokens: 8192,
+              response_mime_type: "application/json"
+            }
+          })
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       const data = await response.json();
-      if (data.error) {
-        throw new Error(data.error.message || `HTTP ${response.status}`);
+      if (!response.ok || data.error) {
+        const msg = data.error?.message || `HTTP ${response.status}`;
+        if (response.status === 429 || response.status === 503 || /high demand|quota|rate|unavailable/i.test(msg)) {
+          lastError = msg;
+          continue;
+        }
+        throw new Error(msg);
       }
 
       let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
       rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
-      return { parsed: JSON.parse(rawText), model: `${modelName} (直連)` };
+      return { parsed: JSON.parse(rawText), model: "AI 辨識通道" };
     } catch (err) {
-      lastError = `${modelName}: ${err.message}`;
-      if (err.name === "TypeError" || err.message.includes("Failed to fetch")) {
+      lastError = err?.name === "AbortError" ? "AI 回應逾時，正在重試..." : (err.message || String(err));
+      if (err.name === "TypeError" || String(err.message || "").includes("Failed to fetch")) {
         break;
       }
     }
   }
-  throw new Error(lastError || "Gemini API 呼叫失敗");
+  throw new Error(lastError || "AI 辨識服務暫時忙碌，請稍後再試");
 }
 
 function buildEventExtractionPrompt(extraText = "") {
@@ -2376,7 +2364,7 @@ function applyParsedEventsToVerifyPanel(parsedResult, usedModel) {
     .filter(Boolean);
 
   APP_STATE.pendingAiEvents = { closed: closedItems, open: openItems };
-  document.getElementById("ai-model-used-tag").innerText = `通道：${usedModel}`;
+  document.getElementById("ai-model-used-tag").innerText = "";
   document.getElementById("ai-json-editor").value = JSON.stringify(APP_STATE.pendingAiEvents, null, 2);
   renderAiVerifyCards();
   switchAiResultTab("card");
@@ -2397,7 +2385,7 @@ async function startAiDutyOcrScan() {
   const btn = document.getElementById("btn-start-ai-scan");
   const btnTxt = document.getElementById("btn-ai-scan-text");
   btn.disabled = true;
-  btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在查詢可用模型...`;
+  btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> AI 辨識中`;
 
   const promptText = buildEventExtractionPrompt();
   const partsPayload = [
@@ -2410,15 +2398,15 @@ async function startAiDutyOcrScan() {
   let lastError = "";
 
   try {
-    const resObj = await callGeminiJsonModel(apiKey, partsPayload, (mName, idx, total) => {
-      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${mName} 辨識中 (${idx}/${total})...`;
+    const resObj = await callGeminiJsonModel(apiKey, partsPayload, () => {
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> AI 辨識中`;
     });
     parsedResult = resObj.parsed;
     usedModel = resObj.model;
   } catch (err) {
     lastError = err.message;
     if (CONFIG.GAS_WEB_APP_URL) {
-      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 切換雲端代理通道辨識中...`;
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> AI 辨識中`;
       try {
         const gasRes = await fetch(CONFIG.GAS_WEB_APP_URL, {
           method: "POST",
@@ -2466,7 +2454,7 @@ async function startAiTextParseScan() {
   const btn = document.getElementById("btn-start-ai-text-scan");
   const btnTxt = document.getElementById("btn-ai-text-scan-text");
   btn.disabled = true;
-  btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 正在解析文字內容...`;
+  btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> AI 辨識中`;
 
   const promptText = buildEventExtractionPrompt(rawTextInput);
   const partsPayload = [{ text: promptText }];
@@ -2476,15 +2464,15 @@ async function startAiTextParseScan() {
   let lastError = "";
 
   try {
-    const resObj = await callGeminiJsonModel(apiKey, partsPayload, (mName, idx, total) => {
-      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 使用 ${mName} 解析中 (${idx}/${total})...`;
+    const resObj = await callGeminiJsonModel(apiKey, partsPayload, () => {
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> AI 辨識中`;
     });
     parsedResult = resObj.parsed;
     usedModel = resObj.model;
   } catch (err) {
     lastError = err.message;
     if (CONFIG.GAS_WEB_APP_URL) {
-      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 切換雲端代理通道解析中...`;
+      btnTxt.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> AI 辨識中`;
       try {
         const gasRes = await fetch(CONFIG.GAS_WEB_APP_URL, {
           method: "POST",
@@ -2624,6 +2612,7 @@ function addIncidentEvent() {
   const unitPart = (unitSel === "CUSTOM" ? document.getElementById("evt-unit-custom").value.trim() : unitSel) || "(未填寫)";
   const descPart = document.getElementById("evt-desc").value.trim() || "(未填寫)";
   const statusPart = document.getElementById("evt-status").value.trim() || "(未填寫)";
+  const notePart = (document.getElementById("evt-note")?.value || "").trim();
   const category = document.getElementById("evt-category").value;
   const addPrevPrefix = document.getElementById("evt-prefix-prev")?.checked;
 
@@ -2632,11 +2621,15 @@ function addIncidentEvent() {
 
   APP_STATE.currentLogData.events[category].push({
     id: "evt_" + Date.now(),
-    text: sentence
+    text: sentence,
+    note: notePart
   });
 
   document.getElementById("evt-desc").value = "";
   document.getElementById("evt-status").value = "";
+  if (document.getElementById("evt-note")) {
+    document.getElementById("evt-note").value = "";
+  }
   if (document.getElementById("evt-prefix-prev")) {
     document.getElementById("evt-prefix-prev").checked = false;
   }
@@ -2656,6 +2649,25 @@ function toggleEventPrevPrefix(category, idx) {
   updateWordPageEstimate();
 }
 
+function showEventHoverPopup(rowEl, noteText) {
+  if (!rowEl || !noteText) return;
+  let tip = rowEl.querySelector(".event-hover-tooltip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.className = "event-hover-tooltip hidden sm:block absolute left-4 -top-2 -translate-y-full z-30 max-w-md bg-slate-900 text-amber-200 border border-amber-400/80 rounded-lg px-3 py-2 text-xs font-medium shadow-xl pointer-events-none";
+    tip.innerHTML = `<div class="text-[10px] font-bold text-amber-400 mb-0.5"><i class="fa-solid fa-comment-dots mr-1"></i>通報方式／交接備註（僅供內部查閱，不列入日誌）</div><div class="event-hover-body whitespace-pre-wrap leading-relaxed"></div>`;
+    rowEl.appendChild(tip);
+  }
+  const bodyEl = tip.querySelector(".event-hover-body");
+  if (bodyEl) bodyEl.innerText = noteText;
+  tip.classList.remove("hidden");
+}
+
+function hideEventHoverPopup(rowEl) {
+  const tip = rowEl?.querySelector(".event-hover-tooltip");
+  if (tip) tip.classList.add("hidden");
+}
+
 function renderIncidentEvents(enableEdit) {
   const closedList = document.getElementById("events-closed-list");
   const openList = document.getElementById("events-open-list");
@@ -2667,17 +2679,33 @@ function renderIncidentEvents(enableEdit) {
 
   if (closedArr.length === 0) closedList.innerHTML = `<p class="text-xs text-slate-400">無已結案事件</p>`;
   closedArr.forEach((evt, idx) => {
+    const noteStr = String(evt.note || "").trim();
     const row = document.createElement("div");
-    row.className = "flex items-start gap-2 bg-emerald-50/60 border border-emerald-200 p-2 rounded-lg";
+    row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-emerald-50/60 border border-emerald-200 p-2 rounded-lg transition";
+    if (noteStr) {
+      row.setAttribute("title", `備註：${noteStr}`);
+      row.onmouseenter = () => showEventHoverPopup(row, noteStr);
+      row.onmouseleave = () => hideEventHoverPopup(row);
+    }
     row.innerHTML = `
-      <span class="text-xs font-bold text-emerald-700 mt-1.5">${idx + 1}.</span>
-      <textarea rows="2" ${!enableEdit ? "disabled" : ""}
-        oninput="APP_STATE.currentLogData.events.closed[${idx}].text = this.value; updateWordPageEstimate();"
-        class="flex-1 text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
+      <div class="flex items-start gap-2 flex-1">
+        <span class="text-xs font-bold text-emerald-700 mt-1.5">${idx + 1}.</span>
+        <div class="flex-1 space-y-1">
+          <textarea rows="2" ${!enableEdit ? "disabled" : ""}
+            oninput="APP_STATE.currentLogData.events.closed[${idx}].text = this.value; updateWordPageEstimate();"
+            class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（滑鼠移至欄位可浮動查看，不列入日誌）</span></div>` : ""}
+        </div>
+      </div>
       ${enableEdit ? `
-        <button type="button" onclick="deleteEvent('closed', ${idx})" class="text-rose-500 hover:text-rose-700 p-1.5" title="刪除">
-          <i class="fa-solid fa-trash"></i>
-        </button>
+        <div class="flex sm:flex-col gap-1.5 justify-end">
+          <button type="button" onclick="moveEventToOpen(${idx})" class="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-xs font-bold rounded whitespace-nowrap">
+            <i class="fa-solid fa-rotate-left mr-1"></i>移至未結案
+          </button>
+          <button type="button" onclick="deleteEvent('closed', ${idx})" class="px-2.5 py-1 bg-slate-200 hover:bg-rose-600 hover:text-white text-slate-700 text-xs rounded">
+            刪除
+          </button>
+        </div>
       ` : ""}
     `;
     closedList.appendChild(row);
@@ -2686,14 +2714,23 @@ function renderIncidentEvents(enableEdit) {
   if (openArr.length === 0) openList.innerHTML = `<p class="text-xs text-slate-400">無未結案事件</p>`;
   openArr.forEach((evt, idx) => {
     const hasPrefix = evt.text.startsWith("(續前班)");
+    const noteStr = String(evt.note || "").trim();
     const row = document.createElement("div");
-    row.className = "flex flex-col sm:flex-row sm:items-start gap-2 bg-rose-50/50 border border-rose-200 p-2 rounded-lg";
+    row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-rose-50/50 border border-rose-200 p-2 rounded-lg transition";
+    if (noteStr) {
+      row.setAttribute("title", `備註：${noteStr}`);
+      row.onmouseenter = () => showEventHoverPopup(row, noteStr);
+      row.onmouseleave = () => hideEventHoverPopup(row);
+    }
     row.innerHTML = `
       <div class="flex items-start gap-2 flex-1">
         <span class="text-xs font-bold text-rose-700 mt-1.5">${idx + 1}.</span>
-        <textarea rows="2" ${!enableEdit ? "disabled" : ""}
-          oninput="APP_STATE.currentLogData.events.open[${idx}].text = this.value; updateWordPageEstimate();"
-          class="flex-1 text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
+        <div class="flex-1 space-y-1">
+          <textarea rows="2" ${!enableEdit ? "disabled" : ""}
+            oninput="APP_STATE.currentLogData.events.open[${idx}].text = this.value; updateWordPageEstimate();"
+            class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（滑鼠移至欄位可浮動查看，不列入日誌）</span></div>` : ""}
+        </div>
       </div>
       ${enableEdit ? `
         <div class="flex sm:flex-col gap-1.5 justify-end">
@@ -2715,10 +2752,131 @@ function renderIncidentEvents(enableEdit) {
 
 function moveEventToClosed(idx) {
   const [item] = APP_STATE.currentLogData.events.open.splice(idx, 1);
+  if (!item) return;
   item.text = item.text.replace(/^\(續前班\)\s*/, "");
   APP_STATE.currentLogData.events.closed.push(item);
   renderIncidentEvents(true);
   updateWordPageEstimate();
+}
+
+function moveEventToOpen(idx) {
+  const [item] = APP_STATE.currentLogData.events.closed.splice(idx, 1);
+  if (!item) return;
+  const cleanText = String(item.text || "").trim();
+  item.text = cleanText.startsWith("(續前班)") ? cleanText : `(續前班)${cleanText}`;
+  APP_STATE.currentLogData.events.open.push(item);
+  renderIncidentEvents(true);
+  updateWordPageEstimate();
+}
+
+async function searchIncidentEventsHistory() {
+  const kwInput = document.getElementById("evt-history-keyword");
+  const statusEl = document.getElementById("evt-search-status");
+  const resBox = document.getElementById("evt-history-search-results");
+  if (!kwInput || !resBox) return;
+
+  const kw = kwInput.value.trim().toLowerCase();
+  if (!kw) {
+    alert("請先輸入要搜尋的關鍵字！");
+    kwInput.focus();
+    return;
+  }
+
+  if (statusEl) statusEl.innerText = "正在搜尋歷史日誌與目前班別...";
+  resBox.classList.remove("hidden");
+  resBox.innerHTML = `<div class="text-xs text-slate-500 py-2">搜尋中，請稍候...</div>`;
+
+  try {
+    const matches = [];
+    const seenKeys = new Set();
+
+    const collectFromLogData = (docId, logObj) => {
+      if (!logObj || !logObj.events) return;
+      const dStr = logObj.date || docId.split("_")[0] || "";
+      const sStr = logObj.shift || (docId.endsWith("_N") ? "夜班" : "日班");
+      const groups = [
+        { key: "open", label: "未結案", list: logObj.events.open || [] },
+        { key: "closed", label: "已結案", list: logObj.events.closed || [] }
+      ];
+      groups.forEach(g => {
+        g.list.forEach((evt, idx) => {
+          const txt = String(evt?.text || "");
+          const note = String(evt?.note || "");
+          if (txt.toLowerCase().includes(kw) || note.toLowerCase().includes(kw)) {
+            const uniq = `${docId}__${g.key}__${idx}__${txt}`;
+            if (seenKeys.has(uniq)) return;
+            seenKeys.add(uniq);
+            matches.push({
+              docId,
+              date: dStr,
+              shift: sStr,
+              statusLabel: g.label,
+              text: txt,
+              note
+            });
+          }
+        });
+      });
+    };
+
+    if (APP_STATE.currentLogData) {
+      const curId = getShiftDocId(APP_STATE.currentLogData.date, APP_STATE.currentLogData.shift);
+      collectFromLogData(curId, APP_STATE.currentLogData);
+    }
+
+    const snap = await db.collection("duty_logs").orderBy("date", "desc").limit(180).get();
+    snap.forEach(doc => {
+      collectFromLogData(doc.id, doc.data());
+    });
+
+    if (matches.length === 0) {
+      if (statusEl) statusEl.innerText = `查無包含「${kwInput.value.trim()}」的通報事件`;
+      resBox.innerHTML = `<div class="text-xs text-slate-500 py-2">找不到符合關鍵字「${escapeHtml(kwInput.value.trim())}」的相關案件。</div>`;
+      return;
+    }
+
+    if (statusEl) statusEl.innerText = `共找到 ${matches.length} 筆相關案件`;
+    resBox.innerHTML = matches.map(m => {
+      const badgeCls = m.statusLabel === "未結案"
+        ? "bg-rose-100 text-rose-800 border-rose-200"
+        : "bg-emerald-100 text-emerald-800 border-emerald-200";
+      const noteHtml = m.note
+        ? `<div class="text-[11px] text-amber-800 mt-1"><i class="fa-solid fa-comment-dots mr-1"></i>備註：${escapeHtml(m.note)}</div>`
+        : "";
+      return `
+        <div class="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div class="space-y-0.5 flex-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-mono font-bold text-indigo-800">${escapeHtml(formatROCDate(m.date))}（${escapeHtml(m.date)}）</span>
+              <span class="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-bold">${escapeHtml(m.shift)}</span>
+              <span class="px-2 py-0.5 rounded border font-bold ${badgeCls}">${escapeHtml(m.statusLabel)}</span>
+            </div>
+            <div class="text-slate-800 leading-relaxed pt-0.5">${escapeHtml(m.text)}</div>
+            ${noteHtml}
+          </div>
+          <button type="button" onclick="openHistoryShift('${escapeHtml(m.date)}', '${escapeHtml(m.shift)}')"
+            class="shrink-0 px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 rounded font-bold whitespace-nowrap">
+            前往該班別
+          </button>
+        </div>
+      `;
+    }).join("");
+  } catch (err) {
+    if (statusEl) statusEl.innerText = "搜尋發生錯誤";
+    resBox.innerHTML = `<div class="text-xs text-rose-600 py-2">搜尋失敗：${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function clearIncidentEventSearch() {
+  const kwInput = document.getElementById("evt-history-keyword");
+  const statusEl = document.getElementById("evt-search-status");
+  const resBox = document.getElementById("evt-history-search-results");
+  if (kwInput) kwInput.value = "";
+  if (statusEl) statusEl.innerText = "輸入關鍵字可搜尋歷史日誌與目前班別案件";
+  if (resBox) {
+    resBox.innerHTML = "";
+    resBox.classList.add("hidden");
+  }
 }
 
 function deleteEvent(category, idx) {
@@ -3937,14 +4095,6 @@ async function batchExportSelected() {
     alert("ZIP 壓縮元件尚未載入完成，請重新整理網頁後再試！");
     return;
   }
-  if (APP_STATE.selectedBatchIds.size >= 3) {
-    const confirmed = await confirmHighSensitivityAction(
-      "批次打包匯出多筆歷史日誌",
-      `您目前已勾選 ${APP_STATE.selectedBatchIds.size} 筆班別日誌，確定要打包匯出為 ZIP 檔案嗎？`,
-      `BATCH_${APP_STATE.selectedBatchIds.size}`
-    );
-    if (!confirmed) return;
-  }
 
   showLoader(`正在產生 ${APP_STATE.selectedBatchIds.size} 份 Word 並打包壓縮為 ZIP...`);
   try {
@@ -4268,13 +4418,6 @@ async function unlockSpecificAccount(email) {
   const cleanEmail = String(email || "").trim().toLowerCase();
   if (!cleanEmail) return;
 
-  const confirmed = await confirmHighSensitivityAction(
-    "解除帳號安全鎖定",
-    `即將解除「${cleanEmail}」的登入／驗證碼連續錯誤鎖定狀態。`,
-    cleanEmail
-  );
-  if (!confirmed) return;
-
   showLoader(`正在解除 ${cleanEmail} 的鎖定...`);
   try {
     const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
@@ -4303,17 +4446,7 @@ async function adminManualUnlockAccount() {
 }
 
 async function updateAutoAuditNotifySetting() {
-  const el = document.getElementById("toggle-auto-audit-notify");
-  const checked = el.checked;
-  const confirmed = await confirmHighSensitivityAction(
-    "切換 AI 每 5 分鐘自動稽核通報",
-    `即將將「AI 每 5 分鐘自動稽核通報」設為：${checked ? "開啟" : "關閉"}。`,
-    "settings/global"
-  );
-  if (!confirmed) {
-    el.checked = !checked;
-    return;
-  }
+  const checked = document.getElementById("toggle-auto-audit-notify").checked;
   await db.collection("settings").doc("global").set({ autoAuditNotify: checked }, { merge: true });
   APP_STATE.autoAuditNotify = checked;
   await writeAuditLog("EXPORT_ADMIN", "切換 AI 每 5 分鐘自動稽核通報", "settings/global", `AI 自動稽核通報：${checked ? "開啟" : "關閉"}`);
@@ -4378,17 +4511,7 @@ async function adminSaveShiftStaffName() {
 }
 
 async function updateHistoryEditSetting() {
-  const el = document.getElementById("toggle-allow-history-edit");
-  const checked = el.checked;
-  const confirmed = await confirmHighSensitivityAction(
-    "切換歷史日誌修改權限",
-    `即將將「測試階段開放修改歷史日誌」設為：${checked ? "開啟" : "關閉（正式保護）"}。`,
-    "settings/global"
-  );
-  if (!confirmed) {
-    el.checked = !checked;
-    return;
-  }
+  const checked = document.getElementById("toggle-allow-history-edit").checked;
   await db.collection("settings").doc("global").set({ allowHistoryEdit: checked }, { merge: true });
   APP_STATE.allowHistoryEdit = checked;
   await writeAuditLog(
@@ -4456,14 +4579,6 @@ async function adminSaveGeminiApiKey() {
     alert("請輸入有效的 Gemini API Key！");
     return;
   }
-
-  const confirmed = await confirmHighSensitivityAction(
-    "更新全體共用 Gemini API Key",
-    "此變更將影響全體同仁的 AI 辨識通道，請確認已輸入正確金鑰。",
-    "settings/global",
-    "確認更新"
-  );
-  if (!confirmed) return;
   showLoader("正在將共用 Gemini API Key 儲存至 Firebase...");
   try {
     await db.collection("settings").doc("global").set({ geminiApiKey: newKey }, { merge: true });
@@ -4539,33 +4654,12 @@ async function saveReportUnitsToFirestore(auditDetail = "更新常用通報單�
 }
 
 async function updateAutoApproveSetting() {
-  const el = document.getElementById("toggle-auto-approve");
-  const checked = el.checked;
-  const confirmed = await confirmHighSensitivityAction(
-    "切換工程處信箱免審核開關",
-    `即將將「@taoyuan-airport.com 工程處信箱免審核」設為：${checked ? "開啟" : "關閉"}。`,
-    "settings/global"
-  );
-  if (!confirmed) {
-    el.checked = !checked;
-    return;
-  }
+  const checked = document.getElementById("toggle-auto-approve").checked;
   await db.collection("settings").doc("global").set({ autoApproveStaff: checked }, { merge: true });
   await writeAuditLog("EXPORT_ADMIN", "切換工程處免審核開關", "settings/global", `工程處信箱免審核：${checked ? "開啟" : "關閉"}`);
 }
 
 async function adminUpdateUser(uid, updates) {
-  const hasRoleOrStatus = Object.prototype.hasOwnProperty.call(updates || {}, "role") ||
-    Object.prototype.hasOwnProperty.call(updates || {}, "status");
-  if (hasRoleOrStatus) {
-    const confirmed = await confirmHighSensitivityAction(
-      "變更使用者權限或審核狀態",
-      `目標帳號 ID：${uid}
-異動內容：${JSON.stringify(updates)}`,
-      uid
-    );
-    if (!confirmed) return;
-  }
   showLoader("更新使用者權限...");
   await db.collection("users").doc(uid).update(updates);
   await writeAuditLog("ROSTER_USER", "管理員更新人員權限/審核", uid, JSON.stringify(updates));
