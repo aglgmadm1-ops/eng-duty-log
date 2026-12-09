@@ -2699,6 +2699,13 @@ function editEventInternalNote(category, idx) {
   renderIncidentEvents(true);
 }
 
+function clearEventInternalNote(category, idx) {
+  const evt = APP_STATE.currentLogData?.events?.[category]?.[idx];
+  if (!evt) return;
+  evt.note = "";
+  renderIncidentEvents(true);
+}
+
 function renderIncidentEvents(enableEdit) {
   hideAllEventHoverPopups();
   const closedList = document.getElementById("events-closed-list");
@@ -2713,24 +2720,29 @@ function renderIncidentEvents(enableEdit) {
   closedArr.forEach((evt, idx) => {
     const noteStr = String(evt.note || "").trim();
     const row = document.createElement("div");
-    row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-emerald-50/60 border border-emerald-200 p-2 rounded-lg transition";
+    row.className = "relative flex flex-col sm:flex-row sm:items-stretch gap-2 bg-emerald-50/60 border border-emerald-200 p-2 rounded-lg transition";
     bindEventNoteInteractions(row, "closed", idx);
     row.innerHTML = `
-      <div class="flex items-start gap-2 flex-1">
-        <span class="text-xs font-bold text-emerald-700 mt-1.5">${idx + 1}.</span>
-        <div class="flex-1 space-y-1">
-          <textarea rows="2" ${!enableEdit ? "disabled" : ""}
+      <div class="flex items-stretch gap-2 flex-1 min-w-0">
+        <span class="text-xs font-bold text-emerald-700 mt-1.5 shrink-0">${idx + 1}.</span>
+        <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
+          <textarea rows="${noteStr ? "4" : "3"}" ${!enableEdit ? "disabled" : ""}
             onfocus="hideEventHoverPopup(this.closest('.relative'))"
             oninput="APP_STATE.currentLogData.events.closed[${idx}].text = this.value; updateWordPageEstimate();"
-            class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
-          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>內部備註：${escapeHtml(noteStr)}（滑鼠移入或點按可浮動查看，不列入日誌）</span></div>` : ""}
+            class="w-full flex-1 text-sm p-2 border rounded bg-white leading-relaxed">${escapeHtml(evt.text)}</textarea>
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1 self-start"><i class="fa-solid fa-circle-info text-amber-600"></i><span>內部備註：${escapeHtml(noteStr)}（滑鼠移入或點按可浮動查看，不列入日誌）</span></div>` : ""}
         </div>
       </div>
       ${enableEdit ? `
-        <div class="flex sm:flex-col gap-1.5 justify-end">
+        <div class="flex sm:flex-col gap-1 justify-end shrink-0">
           <button type="button" onclick="editEventInternalNote('closed', ${idx})" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold rounded whitespace-nowrap">
             <i class="fa-solid fa-comment-dots mr-1"></i>${noteStr ? "修改備註" : "新增備註"}
           </button>
+          ${noteStr ? `
+            <button type="button" onclick="clearEventInternalNote('closed', ${idx})" class="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold rounded whitespace-nowrap">
+              <i class="fa-solid fa-eraser mr-1"></i>清除備註
+            </button>
+          ` : ""}
           <button type="button" onclick="moveEventToOpen(${idx})" class="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-xs font-bold rounded whitespace-nowrap">
             <i class="fa-solid fa-rotate-left mr-1"></i>移至未結案
           </button>
@@ -2748,24 +2760,29 @@ function renderIncidentEvents(enableEdit) {
     const hasPrefix = evt.text.startsWith("(續前班)");
     const noteStr = String(evt.note || "").trim();
     const row = document.createElement("div");
-    row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-rose-50/50 border border-rose-200 p-2 rounded-lg transition";
+    row.className = "relative flex flex-col sm:flex-row sm:items-stretch gap-2 bg-rose-50/50 border border-rose-200 p-2 rounded-lg transition";
     bindEventNoteInteractions(row, "open", idx);
     row.innerHTML = `
-      <div class="flex items-start gap-2 flex-1">
-        <span class="text-xs font-bold text-rose-700 mt-1.5">${idx + 1}.</span>
-        <div class="flex-1 space-y-1">
-          <textarea rows="2" ${!enableEdit ? "disabled" : ""}
+      <div class="flex items-stretch gap-2 flex-1 min-w-0">
+        <span class="text-xs font-bold text-rose-700 mt-1.5 shrink-0">${idx + 1}.</span>
+        <div class="flex-1 min-w-0 flex flex-col justify-between gap-1">
+          <textarea rows="${noteStr ? "4" : "3"}" ${!enableEdit ? "disabled" : ""}
             onfocus="hideEventHoverPopup(this.closest('.relative'))"
             oninput="APP_STATE.currentLogData.events.open[${idx}].text = this.value; updateWordPageEstimate();"
-            class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
-          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>內部備註：${escapeHtml(noteStr)}（滑鼠移入或點按可浮動查看，不列入日誌）</span></div>` : ""}
+            class="w-full flex-1 text-sm p-2 border rounded bg-white leading-relaxed">${escapeHtml(evt.text)}</textarea>
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1 self-start"><i class="fa-solid fa-circle-info text-amber-600"></i><span>內部備註：${escapeHtml(noteStr)}（滑鼠移入或點按可浮動查看，不列入日誌）</span></div>` : ""}
         </div>
       </div>
       ${enableEdit ? `
-        <div class="flex sm:flex-col gap-1.5 justify-end">
+        <div class="flex sm:flex-col gap-1 justify-end shrink-0">
           <button type="button" onclick="editEventInternalNote('open', ${idx})" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold rounded whitespace-nowrap">
             <i class="fa-solid fa-comment-dots mr-1"></i>${noteStr ? "修改備註" : "新增備註"}
           </button>
+          ${noteStr ? `
+            <button type="button" onclick="clearEventInternalNote('open', ${idx})" class="px-2.5 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold rounded whitespace-nowrap">
+              <i class="fa-solid fa-eraser mr-1"></i>清除備註
+            </button>
+          ` : ""}
           <button type="button" onclick="toggleEventPrevPrefix('open', ${idx})" class="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold rounded whitespace-nowrap">
             ${hasPrefix ? "移除(續前班)" : "+ 加上(續前班)"}
           </button>
