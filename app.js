@@ -830,9 +830,15 @@ async function finishEnteringWorkspace(isRestoredSession = false) {
     await writeAuditLog("AUTH", "登入驗證通過", p.uid, `${p.dept} ${p.name} 完成 2FA 登入並同意稽核聲明`);
   }
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const paramViewDate = (urlParams.get("viewDate") || "").trim();
+  const paramViewShift = (urlParams.get("viewShift") || "").trim();
   const curShiftInfo = getCurrentShiftInfo();
-  document.getElementById("select-shift-date").value = curShiftInfo.date;
-  document.getElementById("select-shift-type").value = curShiftInfo.shift;
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(paramViewDate) ? paramViewDate : curShiftInfo.date;
+  const targetShift = (paramViewShift === "日班" || paramViewShift === "夜班") ? paramViewShift : curShiftInfo.shift;
+
+  document.getElementById("select-shift-date").value = targetDate;
+  document.getElementById("select-shift-type").value = targetShift;
   document.getElementById("sup-date").value = curShiftInfo.date;
   document.getElementById("sup-shift").value = curShiftInfo.shift;
   document.getElementById("admin-roster-date").value = curShiftInfo.date;
@@ -2285,46 +2291,60 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
     const modelName = candidateModels[i];
     if (onProgress) onProgress("AI 辨識中", i + 1, candidateModels.length);
 
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 25000);
-      let response;
+    for (let retry = 0; retry < 2; retry++) {
       try {
-        response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ parts: partsPayload }],
-            generationConfig: {
-              temperature: 0.1,
-              maxOutputTokens: 8192,
-              response_mime_type: "application/json"
-            }
-          })
-        });
-      } finally {
-        clearTimeout(timeoutId);
-      }
-
-      const data = await response.json();
-      if (!response.ok || data.error) {
-        const msg = data.error?.message || `HTTP ${response.status}`;
-        if (response.status === 429 || response.status === 503 || /high demand|quota|rate|unavailable/i.test(msg)) {
-          lastError = msg;
-          continue;
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 30000);
+        let response;
+        try {
+          response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts: partsPayload }],
+              generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 8192,
+                response_mime_type: "application/json"
+              }
+            })
+          });
+        } finally {
+          clearTimeout(timeoutId);
         }
-        throw new Error(msg);
-      }
 
-      let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-      rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
-      return { parsed: JSON.parse(rawText), model: "AI 辨識通道" };
-    } catch (err) {
-      lastError = err?.name === "AbortError" ? "AI 回應逾時，正在重試..." : (err.message || String(err));
-      if (err.name === "TypeError" || String(err.message || "").includes("Failed to fetch")) {
-        break;
+        const data = await response.json();
+        if (!response.ok || data.error) {
+          const msg = data.error?.message || `HTTP ${response.status}`;
+          if (response.status === 429 || response.status === 503 || /high demand|quota|rate|unavailable/i.test(msg)) {
+            lastError = "AI 辨識服務目前請求較多，請稍後再試";
+            if (retry === 0) {
+              await new Promise(r => setTimeout(r, 800));
+              continue;
+            }
+            break;
+          }
+          throw new Error("AI 辨識服務暫時無法處理此請求，請稍後再試");
+        }
+
+        let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+        rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+        return { parsed: JSON.parse(rawText), model: "AI 辨識通道" };
+      } catch (err) {
+        if (err?.name === "AbortError") {
+          lastError = "AI 辨識回應逾時，請稍後再試";
+          if (retry === 0) continue;
+          break;
+        }
+        if (err.name === "TypeError" || String(err.message || "").includes("Failed to fetch")) {
+          lastError = "網路連線異常，請稍後再試";
+          retry = 99;
+          i = candidateModels.length;
+          break;
+        }
+        lastError = "AI 辨識服務暫時忙碌，請稍後再試";
       }
     }
   }
@@ -2649,12 +2669,40 @@ function toggleEventPrevPrefix(category, idx) {
   updateWordPageEstimate();
 }
 
+function showOpenEventHoverPopup(rowEl, noteText) {
+  if (!rowEl || !noteText) return;
+  let tip = rowEl.querySelector(".open-event-hover-tooltip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.className = "open-event-hover-tooltip hidden sm:block absolute left-4 -top-2 -translate-y-full z-30 max-w-md bg-slate-900 text-amber-200 border border-amber-400/80 rounded-lg px-3 py-2 text-xs font-medium shadow-xl pointer-events-none";
+    tip.innerHTML = `<div class="text-[10px] font-bold text-amber-400 mb-0.5"><i class="fa-solid fa-comment-dots mr-1"></i>通報方式／交接備註（僅供內部查閱，不列入日誌）</div><div class="open-event-hover-body whitespace-pre-wrap leading-relaxed"></div>`;
+    rowEl.appendChild(tip);
+  }
+  const bodyEl = tip.querySelector(".open-event-hover-body");
+  if (bodyEl) bodyEl.innerText = noteText;
+  tip.classList.remove("hidden");
+}
+
+function hideOpenEventHoverPopup(rowEl) {
+  const tip = rowEl?.querySelector(".open-event-hover-tooltip");
+  if (tip) tip.classList.add("hidden");
+}
+
+function hideAllEventHoverPopups(exceptEl = null) {
+  document.querySelectorAll(".event-hover-tooltip").forEach(tip => {
+    if (!exceptEl || !exceptEl.contains(tip)) {
+      tip.classList.add("hidden");
+    }
+  });
+}
+
 function showEventHoverPopup(rowEl, noteText) {
   if (!rowEl || !noteText) return;
+  hideAllEventHoverPopups(rowEl);
   let tip = rowEl.querySelector(".event-hover-tooltip");
   if (!tip) {
     tip = document.createElement("div");
-    tip.className = "event-hover-tooltip hidden sm:block absolute left-4 -top-2 -translate-y-full z-30 max-w-md bg-slate-900 text-amber-200 border border-amber-400/80 rounded-lg px-3 py-2 text-xs font-medium shadow-xl pointer-events-none";
+    tip.className = "event-hover-tooltip hidden absolute left-4 top-0 -translate-y-full z-40 max-w-md bg-slate-900 text-amber-200 border border-amber-400/80 rounded-lg px-3 py-2 text-xs font-medium shadow-xl pointer-events-none";
     tip.innerHTML = `<div class="text-[10px] font-bold text-amber-400 mb-0.5"><i class="fa-solid fa-comment-dots mr-1"></i>通報方式／交接備註（僅供內部查閱，不列入日誌）</div><div class="event-hover-body whitespace-pre-wrap leading-relaxed"></div>`;
     rowEl.appendChild(tip);
   }
@@ -2665,10 +2713,46 @@ function showEventHoverPopup(rowEl, noteText) {
 
 function hideEventHoverPopup(rowEl) {
   const tip = rowEl?.querySelector(".event-hover-tooltip");
-  if (tip) tip.classList.add("hidden");
+  if (tip) {
+    tip.classList.add("hidden");
+  }
+}
+
+function isTouchOrTabletDevice() {
+  return (typeof window !== "undefined") && (
+    (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+    ("ontouchstart" in window) ||
+    (navigator.maxTouchPoints && navigator.maxTouchPoints > 0 && window.innerWidth <= 1366)
+  );
+}
+
+function bindEventNoteInteractions(rowEl, noteStr) {
+  const cleanNote = String(noteStr || "").trim();
+  if (!rowEl || !cleanNote) return;
+
+  rowEl.onmouseenter = () => {
+    if (!isTouchOrTabletDevice()) {
+      showEventHoverPopup(rowEl, cleanNote);
+    }
+  };
+  rowEl.onmouseleave = () => {
+    hideEventHoverPopup(rowEl);
+  };
+  rowEl.onclick = (e) => {
+    if (!isTouchOrTabletDevice()) return;
+    if (e.target.closest("textarea, button, input, select, a")) return;
+    const existing = rowEl.querySelector(".event-hover-tooltip");
+    const isVisible = existing && !existing.classList.contains("hidden");
+    if (isVisible) {
+      hideEventHoverPopup(rowEl);
+    } else {
+      showEventHoverPopup(rowEl, cleanNote);
+    }
+  };
 }
 
 function renderIncidentEvents(enableEdit) {
+  hideAllEventHoverPopups();
   const closedList = document.getElementById("events-closed-list");
   const openList = document.getElementById("events-open-list");
   closedList.innerHTML = "";
@@ -2683,18 +2767,17 @@ function renderIncidentEvents(enableEdit) {
     const row = document.createElement("div");
     row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-emerald-50/60 border border-emerald-200 p-2 rounded-lg transition";
     if (noteStr) {
-      row.setAttribute("title", `備註：${noteStr}`);
-      row.onmouseenter = () => showEventHoverPopup(row, noteStr);
-      row.onmouseleave = () => hideEventHoverPopup(row);
+      bindEventNoteInteractions(row, noteStr);
     }
     row.innerHTML = `
       <div class="flex items-start gap-2 flex-1">
         <span class="text-xs font-bold text-emerald-700 mt-1.5">${idx + 1}.</span>
         <div class="flex-1 space-y-1">
           <textarea rows="2" ${!enableEdit ? "disabled" : ""}
+            onfocus="hideEventHoverPopup(this.closest('.relative'))"
             oninput="APP_STATE.currentLogData.events.closed[${idx}].text = this.value; updateWordPageEstimate();"
             class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
-          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（滑鼠移至欄位可浮動查看，不列入日誌）</span></div>` : ""}
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（電腦滑鼠移至顯示、移開即消失；手機/平板按一下顯示、再按一下消失，不列入日誌）</span></div>` : ""}
         </div>
       </div>
       ${enableEdit ? `
@@ -2718,18 +2801,17 @@ function renderIncidentEvents(enableEdit) {
     const row = document.createElement("div");
     row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-rose-50/50 border border-rose-200 p-2 rounded-lg transition";
     if (noteStr) {
-      row.setAttribute("title", `備註：${noteStr}`);
-      row.onmouseenter = () => showEventHoverPopup(row, noteStr);
-      row.onmouseleave = () => hideEventHoverPopup(row);
+      bindEventNoteInteractions(row, noteStr);
     }
     row.innerHTML = `
       <div class="flex items-start gap-2 flex-1">
         <span class="text-xs font-bold text-rose-700 mt-1.5">${idx + 1}.</span>
         <div class="flex-1 space-y-1">
           <textarea rows="2" ${!enableEdit ? "disabled" : ""}
+            onfocus="hideEventHoverPopup(this.closest('.relative'))"
             oninput="APP_STATE.currentLogData.events.open[${idx}].text = this.value; updateWordPageEstimate();"
             class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
-          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（滑鼠移至欄位可浮動查看，不列入日誌）</span></div>` : ""}
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（電腦滑鼠移至顯示、移開即消失；手機/平板按一下顯示、再按一下消失，不列入日誌）</span></div>` : ""}
         </div>
       </div>
       ${enableEdit ? `
@@ -2767,6 +2849,13 @@ function moveEventToOpen(idx) {
   APP_STATE.currentLogData.events.open.push(item);
   renderIncidentEvents(true);
   updateWordPageEstimate();
+}
+
+function buildReadonlyShiftUrl(dateStr, shiftType) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("viewDate", dateStr);
+  url.searchParams.set("viewShift", shiftType);
+  return url.toString();
 }
 
 async function searchIncidentEventsHistory() {
@@ -2843,6 +2932,7 @@ async function searchIncidentEventsHistory() {
       const noteHtml = m.note
         ? `<div class="text-[11px] text-amber-800 mt-1"><i class="fa-solid fa-comment-dots mr-1"></i>備註：${escapeHtml(m.note)}</div>`
         : "";
+      const viewUrl = buildReadonlyShiftUrl(m.date, m.shift);
       return `
         <div class="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div class="space-y-0.5 flex-1">
@@ -2854,10 +2944,10 @@ async function searchIncidentEventsHistory() {
             <div class="text-slate-800 leading-relaxed pt-0.5">${escapeHtml(m.text)}</div>
             ${noteHtml}
           </div>
-          <button type="button" onclick="openHistoryShift('${escapeHtml(m.date)}', '${escapeHtml(m.shift)}')"
-            class="shrink-0 px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 rounded font-bold whitespace-nowrap">
-            前往該班別
-          </button>
+          <a href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer"
+            class="shrink-0 px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 rounded font-bold whitespace-nowrap inline-flex items-center gap-1">
+            <i class="fa-solid fa-arrow-up-right-from-square"></i><span>檢視該班日誌</span>
+          </a>
         </div>
       `;
     }).join("");
