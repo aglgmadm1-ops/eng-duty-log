@@ -1999,10 +1999,18 @@ function cleanPowerReportText(raw) {
     .join("\n");
 }
 
+function normalizeToStandardCivilLayout(raw) {
+  if (!raw) return "";
+  // 先將原本可能已接在「一、...：」後方的 `(1) ...` 拆回獨立行，再交由標準 `smartFormatCivilReport` 排版
+  const expanded = String(raw)
+    .replace(/(^|\n)([一二三四五六七八九十]+、[^\n：:]*[：:])\s*(\(\d+\))/g, "$1$2\n$3");
+  return smartFormatCivilReport(expanded);
+}
+
 function autoFormatReport(type) {
   if (type === "civil") {
     const el = document.getElementById("report-civil");
-    el.value = smartFormatCivilReport(el.value);
+    el.value = normalizeToStandardCivilLayout(el.value);
     APP_STATE.currentLogData.supervisorReport.civil = el.value;
   } else {
     const el = document.getElementById("report-power");
@@ -2270,11 +2278,11 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
     const modelName = candidateModels[i];
     if (onProgress) onProgress("AI 辨識中", i + 1, candidateModels.length);
 
-    for (let retry = 0; retry < 1; retry++) {
+    for (let retry = 0; retry < 2; retry++) {
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 11000);
+        const timeoutId = setTimeout(() => controller.abort(), 14000);
         let response;
         try {
           response = await fetch(endpoint, {
@@ -2298,6 +2306,10 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
         if (!response.ok || data.error) {
           const msg = data.error?.message || `HTTP ${response.status}`;
           if (response.status === 429 || response.status === 503 || /high demand|quota|rate|unavailable/i.test(msg)) {
+            if (retry < 1) {
+              await new Promise(r => setTimeout(r, 1200));
+              continue;
+            }
             break;
           }
           break;
@@ -2306,7 +2318,10 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
         let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
         rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
         return { parsed: JSON.parse(rawText), isFallback: false };
-      } catch (_) {
+      } catch (err) {
+        if (err && err.name === "AbortError" && retry < 1) {
+          continue;
+        }
         break;
       }
     }
