@@ -46,11 +46,13 @@ let APP_STATE = {
   weatherTimerId: null,
   weatherExpanded: null,
   latestChecklist2Text: "",
-  runwayOverride: "auto"
+  runwayOverride: "auto",
+  enableEventPhotos: false
 };
 
 const STORAGE_KEY_SAVED_EMAIL = "tya_duty_saved_email_v1";
 const SESSION_KEY_2FA_TRUST = "tya_duty_2fa_trust_v1";
+const STORAGE_KEY_2FA_TRUST_PERSIST = "tya_duty_2fa_trust_persist_v1";
 const STORAGE_KEY_DEVICE_ID = "tya_duty_device_fp_v1";
 const LOCAL_OVERRIDE_GEMINI_KEY = "tya_duty_local_gemini_key_v1";
 
@@ -274,7 +276,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (!user || APP_STATE.currentUser) return;
 
     const email = (user.email || "").toLowerCase();
-    const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST);
+    const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST) || localStorage.getItem(STORAGE_KEY_2FA_TRUST_PERSIST);
     let isTrusted = false;
 
     if (trustRaw) {
@@ -283,6 +285,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         const twelveHoursMs = 12 * 60 * 60 * 1000;
         if (trust.email === email && (Date.now() - trust.verifiedAt) < twelveHoursMs) {
           isTrusted = true;
+          sessionStorage.setItem(SESSION_KEY_2FA_TRUST, JSON.stringify(trust));
         }
       } catch (_) {}
     }
@@ -672,12 +675,13 @@ async function handleLogin(e) {
     APP_STATE.userProfile = profile;
     APP_STATE.userNameByEmailMap[email] = profile.name || email;
 
-    const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST);
+    const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST) || localStorage.getItem(STORAGE_KEY_2FA_TRUST_PERSIST);
     if (trustRaw) {
       try {
         const trust = JSON.parse(trustRaw);
         const twelveHoursMs = 12 * 60 * 60 * 1000;
         if (trust.email === email && (Date.now() - trust.verifiedAt) < twelveHoursMs) {
+          sessionStorage.setItem(SESSION_KEY_2FA_TRUST, JSON.stringify(trust));
           await clearAuthLockoutOnSuccess(email, sourceFingerprint);
           APP_STATE.is2FAVerified = true;
           hideLoader();
@@ -760,10 +764,12 @@ async function handleVerifyOTP(e) {
     }
 
     APP_STATE.is2FAVerified = true;
-    sessionStorage.setItem(SESSION_KEY_2FA_TRUST, JSON.stringify({
+    const trustObj = {
       email: email,
       verifiedAt: Date.now()
-    }));
+    };
+    sessionStorage.setItem(SESSION_KEY_2FA_TRUST, JSON.stringify(trustObj));
+    localStorage.setItem(STORAGE_KEY_2FA_TRUST_PERSIST, JSON.stringify(trustObj));
 
     document.getElementById("view-2fa").classList.add("hidden");
     await initAuthenticatedWorkspace(false);
@@ -777,6 +783,7 @@ async function handleLogout() {
   stopAirportWeatherAutoRefresh();
   await writeAuditLog("AUTH", "系統登出", APP_STATE.currentUser?.uid || "", "使用者主動登出系統");
   sessionStorage.removeItem(SESSION_KEY_2FA_TRUST);
+  localStorage.removeItem(STORAGE_KEY_2FA_TRUST_PERSIST);
   await auth.signOut();
   location.reload();
 }
@@ -943,6 +950,7 @@ async function loadGlobalSettings() {
       }
       APP_STATE.allowHistoryEdit = data.allowHistoryEdit !== false;
       APP_STATE.autoAuditNotify = data.autoAuditNotify !== false;
+      APP_STATE.enableEventPhotos = data.enableEventPhotos === true;
     }
   } catch (e) {
     console.warn("讀取全域設定失敗，使用預設值:", e);
@@ -1254,7 +1262,7 @@ function renderDutyLogA4Preview(logData) {
   `;
 
   // --- 第 3 頁起：現場照片預覽（若有） ---
-  const photos = logData.eventPhotos || [];
+  const photos = APP_STATE.enableEventPhotos ? (logData.eventPhotos || []) : [];
   let page3Html = "";
   if (photos.length > 0) {
     let rowsHtml = "";
@@ -1632,7 +1640,13 @@ function renderLogEditorUI(enableEdit) {
     : "尚未有同步編修紀錄";
 
   renderIncidentEvents(enableEdit);
-  renderEventPhotos(enableEdit);
+  const photoSec = document.getElementById("event-photos-section");
+  if (photoSec) {
+    photoSec.classList.toggle("hidden", !APP_STATE.enableEventPhotos);
+  }
+  if (APP_STATE.enableEventPhotos) {
+    renderEventPhotos(enableEdit);
+  }
   updateWordPageEstimate();
 }
 
@@ -2009,15 +2023,26 @@ function smartFormatCivilReportEnhanced(raw) {
   const resultLines = [];
   const MAX_LINE_UNITS = 102;
 
-  let activeMajorIdx = -1;
-  let activeLineUnits = 0;
+  let lineBuf = "";
+  let bufUnits = 0;
+  let attachSubToMajorLine = false;
+
+  const flushLineBuf = () => {
+    if (lineBuf) {
+      resultLines.push(lineBuf);
+      lineBuf = "";
+      bufUnits = 0;
+    }
+    attachSubToMajorLine = false;
+  };
 
   rawLines.forEach(line => {
     if (/^[一二三四五六七八九十]+、/.test(line)) {
+      flushLineBuf();
       const majorHeading = line.replace(/\s*[：:]\s*$/, "：");
-      resultLines.push(majorHeading);
-      activeMajorIdx = resultLines.length - 1;
-      activeLineUnits = getVisualTextWidth(majorHeading);
+      lineBuf = majorHeading;
+      bufUnits = getVisualTextWidth(majorHeading);
+      attachSubToMajorLine = true;
       return;
     }
 
@@ -2033,41 +2058,40 @@ function smartFormatCivilReportEnhanced(raw) {
         const subNum = Number(subMatch[1]);
         const subBody = subMatch[2].trim();
         const subToken = `(${subNum}) ${subBody}`;
+        const tokenUnits = getVisualTextWidth(subToken);
 
-        if (subNum === 1 && activeMajorIdx !== -1 && activeMajorIdx === resultLines.length - 1) {
+        if (attachSubToMajorLine && lineBuf) {
           const spacer = "  ";
-          const combined = `${resultLines[activeMajorIdx]}${spacer}${subToken}`;
-          resultLines[activeMajorIdx] = combined;
-          activeLineUnits = getVisualTextWidth(combined);
+          lineBuf = `${lineBuf}${spacer}${subToken}`;
+          bufUnits = getVisualTextWidth(lineBuf);
+          attachSubToMajorLine = false;
+        } else if (!lineBuf) {
+          lineBuf = subToken;
+          bufUnits = tokenUnits;
         } else {
-          const lastLine = resultLines[resultLines.length - 1] || "";
-          const canAppendToCurrent =
-            lastLine.length > 0 &&
-            !/^[一二三四五六七八九十]+、/.test(lastLine) &&
-            (activeLineUnits + 2 + getVisualTextWidth(subToken) <= MAX_LINE_UNITS);
-
-          if (canAppendToCurrent) {
-            const spacer = "  ";
-            resultLines[resultLines.length - 1] = `${lastLine}${spacer}${subToken}`;
-            activeLineUnits += 2 + getVisualTextWidth(subToken);
+          const spacer = "  ";
+          if (bufUnits + 2 + tokenUnits <= MAX_LINE_UNITS) {
+            lineBuf = `${lineBuf}${spacer}${subToken}`;
+            bufUnits += 2 + tokenUnits;
           } else {
-            resultLines.push(subToken);
-            activeLineUnits = getVisualTextWidth(subToken);
+            resultLines.push(lineBuf);
+            lineBuf = subToken;
+            bufUnits = tokenUnits;
           }
         }
-      } else if (resultLines.length > 0 && !/^[一二三四五六七八九十]+、/.test(resultLines[resultLines.length - 1])) {
-        const lastIdx = resultLines.length - 1;
-        const prevText = resultLines[lastIdx].replace(/[。．;；\s]+$/, "");
-        const merged = `${prevText}；${part}`;
-        resultLines[lastIdx] = merged;
-        activeLineUnits = getVisualTextWidth(merged);
+      } else if (lineBuf && !attachSubToMajorLine && !/^[一二三四五六七八九十]+、/.test(lineBuf)) {
+        const prevText = lineBuf.replace(/[。．;；\s]+$/, "");
+        lineBuf = `${prevText}；${part}`;
+        bufUnits = getVisualTextWidth(lineBuf);
       } else {
-        resultLines.push(part);
-        activeLineUnits = getVisualTextWidth(part);
+        flushLineBuf();
+        lineBuf = part;
+        bufUnits = getVisualTextWidth(part);
       }
     });
   });
 
+  flushLineBuf();
   return resultLines.join("\n");
 }
 
@@ -3599,7 +3623,7 @@ function buildDocxDocument(logData) {
     page2OuterTable
   ];
 
-  const photos = logData.eventPhotos || [];
+  const photos = APP_STATE.enableEventPhotos ? (logData.eventPhotos || []) : [];
   if (photos.length > 0) {
     const photoGridRows = [];
     const targetPhotoW = 265;
@@ -4215,6 +4239,11 @@ async function loadAdminDashboard() {
     APP_STATE.autoAuditNotify = auditNotifyEnabled;
     document.getElementById("toggle-auto-audit-notify").checked = auditNotifyEnabled;
 
+    const eventPhotosEnabled = sysSnap.exists ? (sysSnap.data().enableEventPhotos === true) : false;
+    APP_STATE.enableEventPhotos = eventPhotosEnabled;
+    const photoToggleEl = document.getElementById("toggle-enable-event-photos");
+    if (photoToggleEl) photoToggleEl.checked = eventPhotosEnabled;
+
     if (sysSnap.exists && Array.isArray(sysSnap.data().reportUnits) && sysSnap.data().reportUnits.length > 0) {
       APP_STATE.reportUnits = sysSnap.data().reportUnits;
     }
@@ -4591,6 +4620,22 @@ async function updateAutoApproveSetting() {
   const checked = document.getElementById("toggle-auto-approve").checked;
   await db.collection("settings").doc("global").set({ autoApproveStaff: checked }, { merge: true });
   await writeAuditLog("EXPORT_ADMIN", "切換工程處免審核開關", "settings/global", `工程處信箱免審核：${checked ? "開啟" : "關閉"}`);
+}
+
+async function updateEventPhotosFeatureSetting() {
+  const el = document.getElementById("toggle-enable-event-photos");
+  if (!el) return;
+  const checked = !!el.checked;
+  await db.collection("settings").doc("global").set({ enableEventPhotos: checked }, { merge: true });
+  APP_STATE.enableEventPhotos = checked;
+  const photoSec = document.getElementById("event-photos-section");
+  if (photoSec) {
+    photoSec.classList.toggle("hidden", !checked);
+  }
+  if (checked && APP_STATE.currentLogData) {
+    renderEventPhotos(APP_STATE.isEditMode);
+  }
+  await writeAuditLog("EXPORT_ADMIN", "切換現場處理照片紀錄功能", "settings/global", `現場處理照片紀錄：${checked ? "開啟" : "關閉"}`);
 }
 
 async function adminUpdateUser(uid, updates) {
