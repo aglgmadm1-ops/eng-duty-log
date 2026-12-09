@@ -1999,10 +1999,19 @@ function cleanPowerReportText(raw) {
     .join("\n");
 }
 
+function normalizeToStandardCivilLayout(raw) {
+  if (!raw) return "";
+  // 將「一、...： (1) ...」拆回獨立行，並將原本接在同行的 `(2) ...` / `(3) ...` 拆回獨立行，再交由 `smartFormatCivilReport` 還原標準排版
+  const expanded = String(raw)
+    .replace(/(^|\n)([一二三四五六七八九十]+、[^\n：:]*[：:])\s*(\(\d+\))/g, "$1$2\n$3")
+    .replace(/\s{2,}(\(\d+\)\s)/g, "\n$1");
+  return smartFormatCivilReport(expanded);
+}
+
 function autoFormatReport(type) {
   if (type === "civil") {
     const el = document.getElementById("report-civil");
-    el.value = smartFormatCivilReport(el.value);
+    el.value = normalizeToStandardCivilLayout(el.value);
     APP_STATE.currentLogData.supervisorReport.civil = el.value;
   } else {
     const el = document.getElementById("report-power");
@@ -2017,6 +2026,7 @@ function autoFormatReport(type) {
 // 強化排版：
 // 將 (1) 接續於前方大項次（例如「一、...：」）後方同一行開始排列，不另起新行；
 // 若 (2) 或 (3) 接續後會超過日誌寬度，則自動換行另起一行。
+// 同時確保重複點擊強化排版時不會把已換行的 (3) 錯誤拉回前一行。
 function smartFormatCivilReportEnhanced(raw) {
   if (!raw) return "";
   const rawLines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -2070,7 +2080,8 @@ function smartFormatCivilReportEnhanced(raw) {
           bufUnits = tokenUnits;
         } else {
           const spacer = "  ";
-          if (bufUnits + 2 + tokenUnits <= MAX_LINE_UNITS) {
+          const canFitCurrentRow = (bufUnits + 2 + tokenUnits <= MAX_LINE_UNITS);
+          if (canFitCurrentRow) {
             lineBuf = `${lineBuf}${spacer}${subToken}`;
             bufUnits += 2 + tokenUnits;
           } else {
@@ -2092,7 +2103,33 @@ function smartFormatCivilReportEnhanced(raw) {
   });
 
   flushLineBuf();
-  return resultLines.join("\n");
+
+  // 二次整理：若某一行同時包含多個 `(數字) ` 子項且已超過日誌寬度，將超寬的子項拆至下一行
+  const finalLines = [];
+  resultLines.forEach(l => {
+    const tokens = l.split(/\s{2,}(?=\(\d+\)\s)/).map(t => t.trim()).filter(Boolean);
+    if (tokens.length <= 1) {
+      finalLines.push(l);
+      return;
+    }
+    let cur = tokens[0];
+    let curW = getVisualTextWidth(cur);
+    for (let i = 1; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const tokW = getVisualTextWidth(tok);
+      if (curW + 2 + tokW <= MAX_LINE_UNITS) {
+        cur = `${cur}  ${tok}`;
+        curW += 2 + tokW;
+      } else {
+        finalLines.push(cur);
+        cur = tok;
+        curW = tokW;
+      }
+    }
+    if (cur) finalLines.push(cur);
+  });
+
+  return finalLines.join("\n");
 }
 
 function enhancedFormatCivilReport() {
