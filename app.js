@@ -1999,18 +1999,10 @@ function cleanPowerReportText(raw) {
     .join("\n");
 }
 
-function normalizeToStandardCivilLayout(raw) {
-  if (!raw) return "";
-  // 先將原本可能已接在「一、...：」後方的 `(1) ...` 拆回獨立行，再交由標準 `smartFormatCivilReport` 排版
-  const expanded = String(raw)
-    .replace(/(^|\n)([一二三四五六七八九十]+、[^\n：:]*[：:])\s*(\(\d+\))/g, "$1$2\n$3");
-  return smartFormatCivilReport(expanded);
-}
-
 function autoFormatReport(type) {
   if (type === "civil") {
     const el = document.getElementById("report-civil");
-    el.value = normalizeToStandardCivilLayout(el.value);
+    el.value = smartFormatCivilReport(el.value);
     APP_STATE.currentLogData.supervisorReport.civil = el.value;
   } else {
     const el = document.getElementById("report-power");
@@ -2278,11 +2270,11 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
     const modelName = candidateModels[i];
     if (onProgress) onProgress("AI 辨識中", i + 1, candidateModels.length);
 
-    for (let retry = 0; retry < 2; retry++) {
+    for (let retry = 0; retry < 1; retry++) {
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 14000);
+        const timeoutId = setTimeout(() => controller.abort(), 11000);
         let response;
         try {
           response = await fetch(endpoint, {
@@ -2306,10 +2298,6 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
         if (!response.ok || data.error) {
           const msg = data.error?.message || `HTTP ${response.status}`;
           if (response.status === 429 || response.status === 503 || /high demand|quota|rate|unavailable/i.test(msg)) {
-            if (retry < 1) {
-              await new Promise(r => setTimeout(r, 1200));
-              continue;
-            }
             break;
           }
           break;
@@ -2318,10 +2306,7 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
         let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
         rawText = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
         return { parsed: JSON.parse(rawText), isFallback: false };
-      } catch (err) {
-        if (err && err.name === "AbortError" && retry < 1) {
-          continue;
-        }
+      } catch (_) {
         break;
       }
     }
@@ -2634,6 +2619,86 @@ function bindEventNoteInteractions(rowEl, noteStr) {
   };
 }
 
+function hideAllEventHoverPopups(exceptEl = null) {
+  document.querySelectorAll(".event-hover-tooltip").forEach(tip => {
+    if (!exceptEl || !exceptEl.contains(tip)) {
+      tip.classList.add("hidden");
+    }
+  });
+}
+
+function showEventHoverPopup(rowEl, noteText) {
+  if (!rowEl || !noteText) return;
+  hideAllEventHoverPopups(rowEl);
+  let tip = rowEl.querySelector(".event-hover-tooltip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.className = "event-hover-tooltip hidden absolute left-4 top-0 -translate-y-full z-40 max-w-md bg-slate-900 text-amber-200 border border-amber-400/80 rounded-lg px-3 py-2 text-xs font-medium shadow-xl pointer-events-none";
+    tip.innerHTML = `<div class="text-[10px] font-bold text-amber-400 mb-0.5"><i class="fa-solid fa-comment-dots mr-1"></i>通報方式／交接備註（僅供內部查閱，不列入日誌）</div><div class="event-hover-body whitespace-pre-wrap leading-relaxed"></div>`;
+    rowEl.appendChild(tip);
+  }
+  const bodyEl = tip.querySelector(".event-hover-body");
+  if (bodyEl) bodyEl.innerText = noteText;
+  tip.classList.remove("hidden");
+}
+
+function hideEventHoverPopup(rowEl) {
+  const tip = rowEl?.querySelector(".event-hover-tooltip");
+  if (tip) {
+    tip.classList.add("hidden");
+  }
+}
+
+function isTouchOrTabletDevice() {
+  return (typeof window !== "undefined") && (
+    (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+    ("ontouchstart" in window) ||
+    (navigator.maxTouchPoints && navigator.maxTouchPoints > 0 && window.innerWidth <= 1366)
+  );
+}
+
+function bindEventNoteInteractions(rowEl, category, idx) {
+  if (!rowEl) return;
+  const getNote = () => String(APP_STATE.currentLogData?.events?.[category]?.[idx]?.note || "").trim();
+
+  rowEl.onmouseenter = () => {
+    const cleanNote = getNote();
+    if (!cleanNote) return;
+    if (!isTouchOrTabletDevice()) {
+      showEventHoverPopup(rowEl, cleanNote);
+    }
+  };
+  rowEl.onmouseleave = () => {
+    hideEventHoverPopup(rowEl);
+  };
+  rowEl.onclick = (e) => {
+    const cleanNote = getNote();
+    if (!cleanNote) return;
+    if (!isTouchOrTabletDevice()) return;
+    if (e.target.closest("textarea, button, input, select, a")) return;
+    const existing = rowEl.querySelector(".event-hover-tooltip");
+    const isVisible = existing && !existing.classList.contains("hidden");
+    if (isVisible) {
+      hideEventHoverPopup(rowEl);
+    } else {
+      showEventHoverPopup(rowEl, cleanNote);
+    }
+  };
+}
+
+function editEventInternalNote(category, idx) {
+  const evt = APP_STATE.currentLogData?.events?.[category]?.[idx];
+  if (!evt) return;
+  const currentNote = String(evt.note || "");
+  const input = prompt(
+    "請輸入此筆事件的內部備註（僅供內部查閱與交接，不會列入值班日誌或 Word 匯出）：",
+    currentNote
+  );
+  if (input === null) return;
+  evt.note = input.trim();
+  renderIncidentEvents(true);
+}
+
 function renderIncidentEvents(enableEdit) {
   hideAllEventHoverPopups();
   const closedList = document.getElementById("events-closed-list");
@@ -2649,9 +2714,7 @@ function renderIncidentEvents(enableEdit) {
     const noteStr = String(evt.note || "").trim();
     const row = document.createElement("div");
     row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-emerald-50/60 border border-emerald-200 p-2 rounded-lg transition";
-    if (noteStr) {
-      bindEventNoteInteractions(row, noteStr);
-    }
+    bindEventNoteInteractions(row, "closed", idx);
     row.innerHTML = `
       <div class="flex items-start gap-2 flex-1">
         <span class="text-xs font-bold text-emerald-700 mt-1.5">${idx + 1}.</span>
@@ -2660,11 +2723,14 @@ function renderIncidentEvents(enableEdit) {
             onfocus="hideEventHoverPopup(this.closest('.relative'))"
             oninput="APP_STATE.currentLogData.events.closed[${idx}].text = this.value; updateWordPageEstimate();"
             class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
-          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（電腦滑鼠移至顯示、移開即消失；手機/平板按一下顯示、再按一下消失，不列入日誌）</span></div>` : ""}
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>內部備註：${escapeHtml(noteStr)}（滑鼠移入或點按可浮動查看，不列入日誌）</span></div>` : ""}
         </div>
       </div>
       ${enableEdit ? `
         <div class="flex sm:flex-col gap-1.5 justify-end">
+          <button type="button" onclick="editEventInternalNote('closed', ${idx})" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold rounded whitespace-nowrap">
+            <i class="fa-solid fa-comment-dots mr-1"></i>${noteStr ? "修改備註" : "新增備註"}
+          </button>
           <button type="button" onclick="moveEventToOpen(${idx})" class="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 text-xs font-bold rounded whitespace-nowrap">
             <i class="fa-solid fa-rotate-left mr-1"></i>移至未結案
           </button>
@@ -2683,9 +2749,7 @@ function renderIncidentEvents(enableEdit) {
     const noteStr = String(evt.note || "").trim();
     const row = document.createElement("div");
     row.className = "relative flex flex-col sm:flex-row sm:items-start gap-2 bg-rose-50/50 border border-rose-200 p-2 rounded-lg transition";
-    if (noteStr) {
-      bindEventNoteInteractions(row, noteStr);
-    }
+    bindEventNoteInteractions(row, "open", idx);
     row.innerHTML = `
       <div class="flex items-start gap-2 flex-1">
         <span class="text-xs font-bold text-rose-700 mt-1.5">${idx + 1}.</span>
@@ -2694,11 +2758,14 @@ function renderIncidentEvents(enableEdit) {
             onfocus="hideEventHoverPopup(this.closest('.relative'))"
             oninput="APP_STATE.currentLogData.events.open[${idx}].text = this.value; updateWordPageEstimate();"
             class="w-full text-sm p-1.5 border rounded bg-white">${escapeHtml(evt.text)}</textarea>
-          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>已填寫內部備註（電腦滑鼠移至顯示、移開即消失；手機/平板按一下顯示、再按一下消失，不列入日誌）</span></div>` : ""}
+          ${noteStr ? `<div class="text-[11px] text-amber-800 bg-amber-50/90 border border-amber-200/80 rounded px-2 py-0.5 inline-flex items-center gap-1"><i class="fa-solid fa-circle-info text-amber-600"></i><span>內部備註：${escapeHtml(noteStr)}（滑鼠移入或點按可浮動查看，不列入日誌）</span></div>` : ""}
         </div>
       </div>
       ${enableEdit ? `
         <div class="flex sm:flex-col gap-1.5 justify-end">
+          <button type="button" onclick="editEventInternalNote('open', ${idx})" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold rounded whitespace-nowrap">
+            <i class="fa-solid fa-comment-dots mr-1"></i>${noteStr ? "修改備註" : "新增備註"}
+          </button>
           <button type="button" onclick="toggleEventPrevPrefix('open', ${idx})" class="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold rounded whitespace-nowrap">
             ${hasPrefix ? "移除(續前班)" : "+ 加上(續前班)"}
           </button>
@@ -2734,22 +2801,77 @@ function moveEventToOpen(idx) {
   updateWordPageEstimate();
 }
 
-function buildReadonlyShiftUrl(dateStr, shiftType) {
-  const url = new URL(window.location.href);
-  url.searchParams.set("viewDate", dateStr);
-  url.searchParams.set("viewShift", shiftType);
-  return url.toString();
+function applyEventSearchDatePreset(days) {
+  const startEl = document.getElementById("evt-search-start-date");
+  const endEl = document.getElementById("evt-search-end-date");
+  const today = getTodayStr();
+  if (endEl) endEl.value = today;
+  if (startEl) startEl.value = getDaysAgoStr(Math.max(0, Number(days || 7) - 1));
+}
+
+function clearEventSearchDateRange() {
+  const startEl = document.getElementById("evt-search-start-date");
+  const endEl = document.getElementById("evt-search-end-date");
+  if (startEl) startEl.value = "";
+  if (endEl) endEl.value = "";
+}
+
+function renderIncidentEventSearchMatches() {
+  const resBox = document.getElementById("evt-history-search-results");
+  const statusEl = document.getElementById("evt-search-status");
+  const sortOrder = document.getElementById("evt-search-sort")?.value || "desc";
+  if (!resBox) return;
+
+  const list = Array.isArray(APP_STATE.lastEventSearchMatches) ? [...APP_STATE.lastEventSearchMatches] : [];
+  if (list.length === 0) {
+    resBox.innerHTML = `<div class="text-xs text-slate-500 py-2">查無符合條件的通報事件。</div>`;
+    return;
+  }
+
+  list.sort((a, b) => {
+    const dCmp = String(a.date || "").localeCompare(String(b.date || ""));
+    if (dCmp !== 0) return sortOrder === "asc" ? dCmp : -dCmp;
+    const sA = a.shift === "日班" ? 0 : 1;
+    const sB = b.shift === "日班" ? 0 : 1;
+    return sortOrder === "asc" ? sA - sB : sB - sA;
+  });
+
+  if (statusEl) {
+    statusEl.innerText = `共找到 ${list.length} 筆相關案件（${sortOrder === "asc" ? "舊 → 新" : "新 → 舊"}）`;
+  }
+
+  resBox.innerHTML = list.map(m => {
+    const badgeCls = m.statusLabel === "未結案"
+      ? "bg-rose-100 text-rose-800 border-rose-200"
+      : "bg-emerald-100 text-emerald-800 border-emerald-200";
+    const noteHtml = m.note
+      ? `<div class="text-[11px] text-amber-800 mt-1"><i class="fa-solid fa-comment-dots mr-1"></i>備註：${escapeHtml(m.note)}</div>`
+      : "";
+    return `
+      <div class="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70 text-xs space-y-0.5">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-mono font-bold text-indigo-800">${escapeHtml(formatROCDate(m.date))}（${escapeHtml(m.date)}）</span>
+          <span class="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-bold">${escapeHtml(m.shift)}</span>
+          <span class="px-2 py-0.5 rounded border font-bold ${badgeCls}">${escapeHtml(m.statusLabel)}</span>
+        </div>
+        <div class="text-slate-800 leading-relaxed pt-0.5">${escapeHtml(m.text)}</div>
+        ${noteHtml}
+      </div>
+    `;
+  }).join("");
 }
 
 async function searchIncidentEventsHistory() {
   const kwInput = document.getElementById("evt-history-keyword");
   const statusEl = document.getElementById("evt-search-status");
   const resBox = document.getElementById("evt-history-search-results");
+  const startDate = (document.getElementById("evt-search-start-date")?.value || "").trim();
+  const endDate = (document.getElementById("evt-search-end-date")?.value || "").trim();
   if (!kwInput || !resBox) return;
 
   const kw = kwInput.value.trim().toLowerCase();
-  if (!kw) {
-    alert("請先輸入要搜尋的關鍵字！");
+  if (!kw && !startDate && !endDate) {
+    alert("請輸入關鍵字，或選擇日期區間後再搜尋！");
     kwInput.focus();
     return;
   }
@@ -2765,6 +2887,9 @@ async function searchIncidentEventsHistory() {
     const collectFromLogData = (docId, logObj) => {
       if (!logObj || !logObj.events) return;
       const dStr = logObj.date || docId.split("_")[0] || "";
+      if (startDate && dStr && dStr < startDate) return;
+      if (endDate && dStr && dStr > endDate) return;
+
       const sStr = logObj.shift || (docId.endsWith("_N") ? "夜班" : "日班");
       const groups = [
         { key: "open", label: "未結案", list: logObj.events.open || [] },
@@ -2774,7 +2899,8 @@ async function searchIncidentEventsHistory() {
         g.list.forEach((evt, idx) => {
           const txt = String(evt?.text || "");
           const note = String(evt?.note || "");
-          if (txt.toLowerCase().includes(kw) || note.toLowerCase().includes(kw)) {
+          const kwMatch = !kw || txt.toLowerCase().includes(kw) || note.toLowerCase().includes(kw);
+          if (kwMatch) {
             const uniq = `${docId}__${g.key}__${idx}__${txt}`;
             if (seenKeys.has(uniq)) return;
             seenKeys.add(uniq);
@@ -2801,39 +2927,14 @@ async function searchIncidentEventsHistory() {
       collectFromLogData(doc.id, doc.data());
     });
 
+    APP_STATE.lastEventSearchMatches = matches;
     if (matches.length === 0) {
-      if (statusEl) statusEl.innerText = `查無包含「${kwInput.value.trim()}」的通報事件`;
-      resBox.innerHTML = `<div class="text-xs text-slate-500 py-2">找不到符合關鍵字「${escapeHtml(kwInput.value.trim())}」的相關案件。</div>`;
+      if (statusEl) statusEl.innerText = "查無符合條件的通報事件";
+      resBox.innerHTML = `<div class="text-xs text-slate-500 py-2">找不到符合搜尋條件的相關案件。</div>`;
       return;
     }
 
-    if (statusEl) statusEl.innerText = `共找到 ${matches.length} 筆相關案件`;
-    resBox.innerHTML = matches.map(m => {
-      const badgeCls = m.statusLabel === "未結案"
-        ? "bg-rose-100 text-rose-800 border-rose-200"
-        : "bg-emerald-100 text-emerald-800 border-emerald-200";
-      const noteHtml = m.note
-        ? `<div class="text-[11px] text-amber-800 mt-1"><i class="fa-solid fa-comment-dots mr-1"></i>備註：${escapeHtml(m.note)}</div>`
-        : "";
-      const viewUrl = buildReadonlyShiftUrl(m.date, m.shift);
-      return `
-        <div class="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <div class="space-y-0.5 flex-1">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="font-mono font-bold text-indigo-800">${escapeHtml(formatROCDate(m.date))}（${escapeHtml(m.date)}）</span>
-              <span class="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-bold">${escapeHtml(m.shift)}</span>
-              <span class="px-2 py-0.5 rounded border font-bold ${badgeCls}">${escapeHtml(m.statusLabel)}</span>
-            </div>
-            <div class="text-slate-800 leading-relaxed pt-0.5">${escapeHtml(m.text)}</div>
-            ${noteHtml}
-          </div>
-          <a href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer"
-            class="shrink-0 px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300 rounded font-bold whitespace-nowrap inline-flex items-center gap-1">
-            <i class="fa-solid fa-arrow-up-right-from-square"></i><span>檢視該班日誌</span>
-          </a>
-        </div>
-      `;
-    }).join("");
+    renderIncidentEventSearchMatches();
   } catch (err) {
     if (statusEl) statusEl.innerText = "搜尋發生錯誤";
     resBox.innerHTML = `<div class="text-xs text-rose-600 py-2">搜尋失敗：${escapeHtml(err.message)}</div>`;
@@ -2844,7 +2945,9 @@ function clearIncidentEventSearch() {
   const kwInput = document.getElementById("evt-history-keyword");
   const statusEl = document.getElementById("evt-search-status");
   const resBox = document.getElementById("evt-history-search-results");
+  APP_STATE.lastEventSearchMatches = [];
   if (kwInput) kwInput.value = "";
+  clearEventSearchDateRange();
   if (statusEl) statusEl.innerText = "輸入關鍵字可搜尋歷史日誌與目前班別案件";
   if (resBox) {
     resBox.innerHTML = "";
