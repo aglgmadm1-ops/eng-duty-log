@@ -699,8 +699,8 @@
               <div id="events-open-list" class="space-y-2"></div>
             </div>
 
-            <!-- 臨時通報事件現場照片上傳區 -->
-            <div class="pt-4 border-t border-slate-200">
+            <!-- 臨時通報事件現場照片上傳區（預設關閉，可於管理後台開關） -->
+            <div id="event-photos-section" class="hidden pt-4 border-t border-slate-200">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div>
                   <h4 class="font-bold text-sm text-slate-800"><i class="fa-solid fa-camera mr-1.5 text-sky-600"></i>現場處理照片紀錄（匯出 Word 時獨立排於第 3、4 頁，每行兩張大圖並排）</h4>
@@ -895,6 +895,17 @@
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input type="checkbox" id="toggle-auto-approve" onchange="updateAutoApproveSetting()" class="sr-only peer">
               <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 bg-teal-50 border border-teal-200 px-4 py-3 rounded-xl">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-teal-950">現場處理照片紀錄功能</p>
+              <p class="text-[11px] text-teal-800 leading-snug mt-0.5">預設關閉；開啟後可上傳照片並於 Word 第 3～4 頁並排匯出</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input type="checkbox" id="toggle-enable-event-photos" onchange="updateEventPhotosFeatureSetting()" class="sr-only peer">
+              <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-teal-600"></div>
             </label>
           </div>
         </div>
