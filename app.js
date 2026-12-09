@@ -262,6 +262,29 @@ async function checkAndConsumeUnlockTokenFromUrl() {
   }
 }
 
+function hasValid2FATrustForEmail(emailLower) {
+  const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST) || localStorage.getItem(STORAGE_KEY_2FA_TRUST_PERSIST);
+  if (!trustRaw) return false;
+  try {
+    const trust = JSON.parse(trustRaw);
+    const twelveHoursMs = 12 * 60 * 60 * 1000;
+    const matchEmail = !emailLower || trust.email === emailLower;
+    if (matchEmail && trust.email && (Date.now() - Number(trust.verifiedAt || 0)) < twelveHoursMs) {
+      sessionStorage.setItem(SESSION_KEY_2FA_TRUST, JSON.stringify(trust));
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function revealLoginViewWithoutLoader() {
+  hideLoader();
+  const authSec = document.getElementById("view-auth");
+  if (authSec && !APP_STATE.currentUser) {
+    authSec.classList.remove("hidden");
+  }
+}
+
 window.addEventListener("DOMContentLoaded", async () => {
   await checkAndConsumeUnlockTokenFromUrl();
 
@@ -272,32 +295,29 @@ window.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("btn-clear-saved-email").classList.remove("hidden");
   }
 
+  if (!hasValid2FATrustForEmail("")) {
+    revealLoginViewWithoutLoader();
+  }
+
   auth.onAuthStateChanged(async (user) => {
-    if (!user || APP_STATE.currentUser) return;
-
-    const email = (user.email || "").toLowerCase();
-    const trustRaw = sessionStorage.getItem(SESSION_KEY_2FA_TRUST) || localStorage.getItem(STORAGE_KEY_2FA_TRUST_PERSIST);
-    let isTrusted = false;
-
-    if (trustRaw) {
-      try {
-        const trust = JSON.parse(trustRaw);
-        const twelveHoursMs = 12 * 60 * 60 * 1000;
-        if (trust.email === email && (Date.now() - trust.verifiedAt) < twelveHoursMs) {
-          isTrusted = true;
-          sessionStorage.setItem(SESSION_KEY_2FA_TRUST, JSON.stringify(trust));
-        }
-      } catch (_) {}
+    if (APP_STATE.currentUser) return;
+    if (!user) {
+      revealLoginViewWithoutLoader();
+      return;
     }
 
-    if (!isTrusted) return;
+    const email = (user.email || "").toLowerCase();
+    if (!hasValid2FATrustForEmail(email)) {
+      revealLoginViewWithoutLoader();
+      return;
+    }
 
     showLoader("正在恢復登入狀態...");
     try {
       const userDoc = await db.collection("users").doc(user.uid).get();
       if (!userDoc.exists || userDoc.data().status !== "approved") {
         await auth.signOut();
-        hideLoader();
+        revealLoginViewWithoutLoader();
         return;
       }
 
@@ -311,7 +331,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       hideLoader();
     } catch (err) {
       console.error("自動恢復登入失敗:", err);
-      hideLoader();
+      revealLoginViewWithoutLoader();
     }
   });
 });
