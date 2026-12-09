@@ -654,7 +654,7 @@
               </div>
             </div>
 
-            <!-- 臨時通報事件關鍵字搜尋（支援搜尋歷史日誌哪一天有相關案件） -->
+            <!-- 臨時通報事件關鍵字搜尋（支援日期區間／最近7天／最近30天篩選與新→舊／舊→新排序） -->
             <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div class="text-xs font-bold text-slate-800">
@@ -662,11 +662,17 @@
                 </div>
                 <span id="evt-search-status" class="text-[11px] text-slate-500">輸入關鍵字可搜尋歷史日誌與目前班別案件</span>
               </div>
+
               <div class="flex flex-col sm:flex-row gap-2">
                 <input type="text" id="evt-history-keyword"
                   onkeydown="if(event.key==='Enter'){event.preventDefault();searchIncidentEventsHistory();}"
                   placeholder="輸入關鍵字（例如：D17、521、磁鎖、OCC、Line群組、電話通報）..."
                   class="flex-1 px-3 py-1.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500 outline-none" />
+                <select id="evt-search-sort" onchange="if(APP_STATE.lastEventSearchMatches){renderIncidentEventSearchMatches();}"
+                  class="px-2.5 py-1.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white font-bold text-slate-700">
+                  <option value="desc">排列：新 → 舊</option>
+                  <option value="asc">排列：舊 → 新</option>
+                </select>
                 <button type="button" onclick="searchIncidentEventsHistory()"
                   class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-2xs transition whitespace-nowrap">
                   <i class="fa-solid fa-magnifying-glass mr-1"></i>搜尋歷史日誌
@@ -676,6 +682,26 @@
                   清除搜尋
                 </button>
               </div>
+
+              <div class="flex flex-wrap items-center gap-2 text-xs pt-0.5">
+                <span class="text-slate-600 font-semibold">日期篩選：</span>
+                <input type="date" id="evt-search-start-date" class="px-2 py-1 text-xs border border-slate-300 rounded-lg bg-white" title="起始日期" />
+                <span class="text-slate-400">～</span>
+                <input type="date" id="evt-search-end-date" class="px-2 py-1 text-xs border border-slate-300 rounded-lg bg-white" title="結束日期" />
+                <button type="button" onclick="applyEventSearchDatePreset(7)"
+                  class="px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition">
+                  最近 7 天
+                </button>
+                <button type="button" onclick="applyEventSearchDatePreset(30)"
+                  class="px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition">
+                  最近 30 天
+                </button>
+                <button type="button" onclick="clearEventSearchDateRange()"
+                  class="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 rounded-lg text-xs font-bold transition">
+                  不限日期
+                </button>
+              </div>
+
               <div id="evt-history-search-results" class="hidden bg-white border border-indigo-200 rounded-lg p-3 space-y-2 max-h-72 overflow-y-auto"></div>
             </div>
 
