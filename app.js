@@ -713,13 +713,30 @@ async function handleLogin(e) {
     }
 
     APP_STATE.is2FAVerified = false;
-    await sendOTPToUser(email, "系統登入驗證碼");
-    startOtpResendCooldown(60);
-
-    hideLoader();
     document.getElementById("view-auth").classList.add("hidden");
     document.getElementById("otp-target-email").innerText = email;
     document.getElementById("view-2fa").classList.remove("hidden");
+    OTP_RESEND_STATE.inFlight = true;
+    updateResendOtpButtonUI();
+    hideLoader();
+
+    // 非阻塞觸發寄信，先讓畫面立即跳轉至 2FA 並啟動防連按鎖定
+    sendOTPToUser(email, "系統登入驗證碼")
+      .then(() => {
+        startOtpResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
+      })
+      .catch((otpErr) => {
+        console.warn("背景寄送 OTP 失敗:", otpErr);
+        const target = document.getElementById("otp-target-email");
+        if (target) {
+          target.innerHTML = `${escapeHtml(email)}<br><span class="text-rose-600 font-normal">驗證碼寄送失敗或逾時，請於冷卻後按「重新寄送驗證碼」</span>`;
+        }
+        startOtpResendCooldown(15);
+      })
+      .finally(() => {
+        OTP_RESEND_STATE.inFlight = false;
+        updateResendOtpButtonUI();
+      });
   } catch (err) {
     const failMsg = await reportAuthFailure(email, sourceFingerprint, "密碼錯誤");
     hideLoader();
