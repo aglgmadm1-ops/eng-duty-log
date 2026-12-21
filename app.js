@@ -713,7 +713,8 @@ async function handleLogin(e) {
     }
 
     APP_STATE.is2FAVerified = false;
-    await sendOTPToUser(email);
+    await sendOTPToUser(email, "系統登入驗證碼");
+    startOtpResendCooldown(60);
 
     hideLoader();
     document.getElementById("view-auth").classList.add("hidden");
@@ -726,10 +727,58 @@ async function handleLogin(e) {
   }
 }
 
-async function sendOTPToUser(email) {
+const OTP_RESEND_COOLDOWN_SECONDS = 60;
+let OTP_RESEND_STATE = {
+  timerId: null,
+  remaining: 0,
+  inFlight: false
+};
+
+function updateResendOtpButtonUI() {
+  const btn = document.getElementById("btn-resend-otp");
+  if (!btn) return;
+  if (OTP_RESEND_STATE.inFlight) {
+    btn.disabled = true;
+    btn.innerText = "寄送中...";
+    return;
+  }
+  if (OTP_RESEND_STATE.remaining > 0) {
+    btn.disabled = true;
+    btn.innerText = `重新寄送驗證碼（${OTP_RESEND_STATE.remaining}s）`;
+  } else {
+    btn.disabled = false;
+    btn.innerText = "重新寄送驗證碼";
+  }
+}
+
+function startOtpResendCooldown(seconds = OTP_RESEND_COOLDOWN_SECONDS) {
+  if (OTP_RESEND_STATE.timerId) {
+    clearInterval(OTP_RESEND_STATE.timerId);
+    OTP_RESEND_STATE.timerId = null;
+  }
+  OTP_RESEND_STATE.remaining = Math.max(0, Number(seconds || 0));
+  updateResendOtpButtonUI();
+  if (OTP_RESEND_STATE.remaining <= 0) return;
+
+  OTP_RESEND_STATE.timerId = setInterval(() => {
+    OTP_RESEND_STATE.remaining -= 1;
+    if (OTP_RESEND_STATE.remaining <= 0) {
+      OTP_RESEND_STATE.remaining = 0;
+      clearInterval(OTP_RESEND_STATE.timerId);
+      OTP_RESEND_STATE.timerId = null;
+    }
+    updateResendOtpButtonUI();
+  }, 1000);
+}
+
+async function sendOTPToUser(email, subject = "系統登入驗證碼") {
   const res = await fetch(CONFIG.GAS_WEB_APP_URL, {
     method: "POST",
-    body: JSON.stringify({ action: "send_otp", email: email })
+    body: JSON.stringify({
+      action: "send_otp",
+      email: email,
+      subject: subject
+    })
   });
   const data = await res.json();
   if (!data.success) {
@@ -739,14 +788,22 @@ async function sendOTPToUser(email) {
 
 async function resendOTP() {
   if (!APP_STATE.currentUser) return;
+  if (OTP_RESEND_STATE.inFlight || OTP_RESEND_STATE.remaining > 0) return;
+
+  OTP_RESEND_STATE.inFlight = true;
+  updateResendOtpButtonUI();
   showLoader("重新寄送 4 位數驗證碼...");
   try {
-    await sendOTPToUser(APP_STATE.currentUser.email);
+    await sendOTPToUser(APP_STATE.currentUser.email, "系統登入驗證碼");
+    startOtpResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
     hideLoader();
-    alert("新的 4 位數驗證碼已寄出，請至信箱查收（5 分鐘內有效）。");
+    alert("新的 4 位數驗證碼已寄出，請至信箱查收（5 分鐘內有效；60 秒內請勿重複重送）。");
   } catch (err) {
     hideLoader();
     alert(err.message);
+  } finally {
+    OTP_RESEND_STATE.inFlight = false;
+    updateResendOtpButtonUI();
   }
 }
 
@@ -5940,43 +5997,23 @@ function parseRctpMetarRaw(rawStr) {
   let visCode = "";
   let visText = "";
   let checklistVisText = "";
-  let rvrBand = "";
   const rvrMatch = raw.match(/\bR\d{2}[LRC]?\/([MP]?\d{4})/);
   const visMatch = raw.match(/\b(\d{4}|CAVOK)\b/);
 
-  const classifyRvrBand = (meters, prefixFlag = "") => {
-    const m = Number(meters);
-    if (prefixFlag === "M") return "RVR<=1500m";
-    if (prefixFlag === "P") return "RVR>8000m";
-    if (m <= 1500) return "RVR<=1500m";
-    if (m <= 2000) return "RVR 1500-2000m";
-    if (m <= 2999) return "RVR 2001-2999m";
-    if (m <= 4999) return "RVR 3000-4999m";
-    if (m === 5000) return "RVR=5000m";
-    if (m <= 7999) return "RVR 5001-7999m";
-    if (m === 8000) return "RVR=8000m";
-    return "RVR>8000m";
-  };
-
   if (rvrMatch) {
-    const rawRvr = rvrMatch[1];
-    const prefixFlag = /^[MP]/.test(rawRvr) ? rawRvr[0] : "";
-    const rvrVal = Number(rawRvr.replace(/^[MP]/, ""));
-    rvrBand = classifyRvrBand(rvrVal, prefixFlag);
-    visCode = `RVR ${rawRvr}m`;
-    visText = `${rvrBand}（實測 ${rvrVal}m）`;
-    checklistVisText = rvrBand;
+    const rvrVal = rvrMatch[1].replace(/^[MP]/, "");
+    visCode = `RVR ${rvrMatch[1]}m`;
+    visText = `RVR ${Number(rvrVal)}公尺`;
+    checklistVisText = `RVR ${Number(rvrVal)}m`;
   } else if (visMatch) {
     visCode = visMatch[1];
     if (visCode === "9999" || visCode === "CAVOK") {
-      rvrBand = "RVR>8000m";
-      visText = `${rvrBand}（${visCode}／10公里以上）`;
-      checklistVisText = rvrBand;
+      visText = "9999（10公里以上）";
+      checklistVisText = "RVR>8000";
     } else {
       const meters = Number(visCode);
-      rvrBand = classifyRvrBand(meters, "");
-      visText = `${rvrBand}（${meters}m）`;
-      checklistVisText = rvrBand;
+      visText = `${visCode}（${meters}公尺）`;
+      checklistVisText = meters >= 8000 ? "RVR>8000" : `能見度${meters}m`;
     }
   }
 
@@ -6014,7 +6051,6 @@ function parseRctpMetarRaw(rawStr) {
     visCode,
     visText,
     checklistVisText,
-    rvrBand,
     skyCondition,
     skyIcon
   };
@@ -6199,7 +6235,7 @@ function renderAirportWeatherUI(stateObj) {
     : Math.round(Number(cur.wind_speed_10m ?? 0) / 1.852);
 
   const runwayInfo = resolveRunwayDirectionInfo(trendWindDeg, windKtVal, cur.temperature_2m);
-  const visForChecklist = (metar && metar.checklistVisText) ? metar.checklistVisText : "RVR>8000m";
+  const visForChecklist = (metar && metar.checklistVisText) ? metar.checklistVisText : "RVR>8000";
   const shortSkyForChecklist = skyText.startsWith("晴") ? "晴" : skyText;
   APP_STATE.latestChecklist2Text = `${runwayInfo.runwayText}、${visForChecklist}、${shortSkyForChecklist}、${windZh}`;
 
