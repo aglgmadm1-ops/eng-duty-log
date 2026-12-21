@@ -210,7 +210,7 @@
         <input type="text" id="otp-input" maxlength="4" pattern="\d{4}" required placeholder="請輸入 4 位數驗證碼" class="w-full text-center text-2xl tracking-[0.5em] font-mono py-3 border-2 rounded-lg focus:border-sky-500 outline-none" />
         <button type="submit" class="w-full py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg">驗證並進入系統</button>
         <div class="flex justify-between text-xs text-slate-500 pt-2">
-          <button type="button" onclick="resendOTP()" class="text-sky-600 hover:underline">重新寄送驗證碼</button>
+          <button type="button" id="btn-resend-otp" onclick="resendOTP()" class="text-sky-600 hover:underline disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed">重新寄送驗證碼</button>
           <button type="button" onclick="handleLogout()" class="text-rose-500 hover:underline">取消並登出</button>
         </div>
       </form>
