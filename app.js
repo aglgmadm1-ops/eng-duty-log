@@ -5940,23 +5940,43 @@ function parseRctpMetarRaw(rawStr) {
   let visCode = "";
   let visText = "";
   let checklistVisText = "";
+  let rvrBand = "";
   const rvrMatch = raw.match(/\bR\d{2}[LRC]?\/([MP]?\d{4})/);
   const visMatch = raw.match(/\b(\d{4}|CAVOK)\b/);
 
+  const classifyRvrBand = (meters, prefixFlag = "") => {
+    const m = Number(meters);
+    if (prefixFlag === "M") return "RVR<=1500m";
+    if (prefixFlag === "P") return "RVR>8000m";
+    if (m <= 1500) return "RVR<=1500m";
+    if (m <= 2000) return "RVR 1500-2000m";
+    if (m <= 2999) return "RVR 2001-2999m";
+    if (m <= 4999) return "RVR 3000-4999m";
+    if (m === 5000) return "RVR=5000m";
+    if (m <= 7999) return "RVR 5001-7999m";
+    if (m === 8000) return "RVR=8000m";
+    return "RVR>8000m";
+  };
+
   if (rvrMatch) {
-    const rvrVal = rvrMatch[1].replace(/^[MP]/, "");
-    visCode = `RVR ${rvrMatch[1]}m`;
-    visText = `RVR ${Number(rvrVal)}公尺`;
-    checklistVisText = `RVR ${Number(rvrVal)}m`;
+    const rawRvr = rvrMatch[1];
+    const prefixFlag = /^[MP]/.test(rawRvr) ? rawRvr[0] : "";
+    const rvrVal = Number(rawRvr.replace(/^[MP]/, ""));
+    rvrBand = classifyRvrBand(rvrVal, prefixFlag);
+    visCode = `RVR ${rawRvr}m`;
+    visText = `${rvrBand}（實測 ${rvrVal}m）`;
+    checklistVisText = rvrBand;
   } else if (visMatch) {
     visCode = visMatch[1];
     if (visCode === "9999" || visCode === "CAVOK") {
-      visText = "9999（10公里以上）";
-      checklistVisText = "RVR>8000";
+      rvrBand = "RVR>8000m";
+      visText = `${rvrBand}（${visCode}／10公里以上）`;
+      checklistVisText = rvrBand;
     } else {
       const meters = Number(visCode);
-      visText = `${visCode}（${meters}公尺）`;
-      checklistVisText = meters >= 8000 ? "RVR>8000" : `能見度${meters}m`;
+      rvrBand = classifyRvrBand(meters, "");
+      visText = `${rvrBand}（${meters}m）`;
+      checklistVisText = rvrBand;
     }
   }
 
@@ -5994,6 +6014,7 @@ function parseRctpMetarRaw(rawStr) {
     visCode,
     visText,
     checklistVisText,
+    rvrBand,
     skyCondition,
     skyIcon
   };
@@ -6178,7 +6199,7 @@ function renderAirportWeatherUI(stateObj) {
     : Math.round(Number(cur.wind_speed_10m ?? 0) / 1.852);
 
   const runwayInfo = resolveRunwayDirectionInfo(trendWindDeg, windKtVal, cur.temperature_2m);
-  const visForChecklist = (metar && metar.checklistVisText) ? metar.checklistVisText : "RVR>8000";
+  const visForChecklist = (metar && metar.checklistVisText) ? metar.checklistVisText : "RVR>8000m";
   const shortSkyForChecklist = skyText.startsWith("晴") ? "晴" : skyText;
   APP_STATE.latestChecklist2Text = `${runwayInfo.runwayText}、${visForChecklist}、${shortSkyForChecklist}、${windZh}`;
 
