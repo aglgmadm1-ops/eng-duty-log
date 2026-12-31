@@ -2303,27 +2303,38 @@ function initAiPasteListener() {
 
 async function getAvailableGeminiModels(apiKey) {
   const blockedPatterns = [
-    "gemini-2.0-flash",
-    "gemini-1.5-flash",
-    "gemini-1.0-pro",
-    "gemini-pro",
-    "embedding",
+    "tts",
+    "image",
     "imagen",
     "veo",
     "lyria",
+    "transcribe",
+    "embedding",
     "aqa",
     "bison",
-    "gecko"
+    "gecko",
+    "computer-use",
+    "gemma",
+    "antigravity"
   ];
 
-  const isDeprecatedOrNonText = (name) => {
+  const isExcluded = (name) => {
     const lower = String(name || "").toLowerCase();
     return blockedPatterns.some(pat => lower.includes(pat));
   };
 
+  const fallbackModels = [
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite"
+  ];
+
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 6000);
     let res;
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
@@ -2333,21 +2344,34 @@ async function getAvailableGeminiModels(apiKey) {
       clearTimeout(timer);
     }
     const data = await res.json();
-    if (data.models && Array.isArray(data.models)) {
+    if (res.ok && Array.isArray(data.models)) {
       const valid = data.models
         .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
         .map(m => m.name.replace(/^models\//, ""))
-        .filter(name => !isDeprecatedOrNonText(name));
+        .filter(name => !isExcluded(name));
 
-      const priority = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+      const priority = [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
+        "gemini-3.8-flash",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite"
+      ];
       const sorted = [];
       priority.forEach(p => {
         if (valid.includes(p) && !sorted.includes(p)) sorted.push(p);
       });
-      if (sorted.length > 0) return sorted.slice(0, 2);
+      valid.forEach(name => {
+        if (!sorted.includes(name)) sorted.push(name);
+      });
+      if (sorted.length > 0) return sorted.slice(0, 5);
     }
   } catch (_) {}
-  return ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+  return fallbackModels;
 }
 
 // 本機快速規則保底整理：當 AI 逾時或伺服器忙碌時，依關鍵字與編號拆解「已結案／未結案」
@@ -2405,7 +2429,7 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 11000);
+        const timeoutId = setTimeout(() => controller.abort(), 28000);
         let response;
         try {
           response = await fetch(endpoint, {
@@ -2416,7 +2440,7 @@ async function callGeminiJsonModel(apiKey, partsPayload, onProgress) {
               contents: [{ parts: partsPayload }],
               generationConfig: {
                 temperature: 0.1,
-                maxOutputTokens: 4096,
+                maxOutputTokens: 8192,
                 response_mime_type: "application/json"
               }
             })
@@ -4400,7 +4424,7 @@ async function handleRosterFileUpload(event) {
       `解析規則（請務必嚴格遵守）：\n` +
       `1. 班別對應：班表上的「早班」請輸出為 "日班"；班表上的「晚班」請輸出為 "夜班"。若該日期的「早班(換班)」或「晚班(換班)」格子內有填寫姓名，請優先使用換班後的人員姓名。\n` +
       `2. 去除數字代號：班表上姓名後方通常帶有數字員工代號（例如「蔡俊辰91」、「呂慧嫻90」、「簡大淵6」），請務必將所有數字去除，staffName 欄位只能包含純中文姓名（例如「蔡俊辰」、「呂慧嫻」、「簡大淵」）。\n` +
-      `3. 日期轉換：date 必須轉換為西元年 YYYY-MM-DD 格式（例如 115年11月1日 轉為 2026-11-01；跨月的 10月29日 轉為 2026-10-29）。\n` +
+      `3. 日期轉換：date 必須轉換為西元年 YYYY-MM-DD 格式（民國 116 年 = 西元 2027 年；例如 116年1月1日 轉為 2027-01-01；跨月的 12月29日～12月31日 轉為 2026-12-29～2026-12-31）。\n` +
       `4. 忽略統計表：請完全忽略文件最下方的「姓名 / 值班時數」統計表格，只解析上方月曆的每日排班。`;
 
     const partsPayload = [
