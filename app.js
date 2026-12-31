@@ -1156,15 +1156,61 @@ function switchMainTab(tabName) {
 // ============================================================================
 // === [模組 6] 值班日誌資料載入、歷史封存防誤改與精準 Word 頁數估算 ===
 // ============================================================================
-function canUserEditThisLog(logData) {
+// 班別交班時間與自動封存寬限（交班時間後 30 分鐘）
+const SHIFT_HANDOVER_GRACE_MINUTES = 30;
+
+function getShiftWindowBoundsMs(dateStr, shiftType, nowDate = new Date()) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (shiftType === "日班") {
+    // 08:30 ~ 20:30，交班後 30 分鐘為 21:00
+    const startMs = new Date(y, m - 1, d, 8, 30, 0, 0).getTime();
+    const handoverMs = new Date(y, m - 1, d, 20, 30, 0, 0).getTime();
+    const lockAtMs = handoverMs + SHIFT_HANDOVER_GRACE_MINUTES * 60 * 1000;
+    return { startMs, handoverMs, lockAtMs };
+  }
+  // 夜班：當日 20:30 ~ 次日 08:30，交班後 30 分鐘為次日 09:00
+  const startMs = new Date(y, m - 1, d, 20, 30, 0, 0).getTime();
+  const handoverMs = new Date(y, m - 1, d + 1, 8, 30, 0, 0).getTime();
+  const lockAtMs = handoverMs + SHIFT_HANDOVER_GRACE_MINUTES * 60 * 1000;
+  return { startMs, handoverMs, lockAtMs };
+}
+
+function isWithinShiftEditableWindow(logData, nowDate = new Date()) {
+  if (!logData || !logData.date || !logData.shift) return true;
+  const bounds = getShiftWindowBoundsMs(logData.date, logData.shift, nowDate);
+  if (!bounds) return true;
+  return nowDate.getTime() <= bounds.lockAtMs;
+}
+
+function isShiftAutoLockedByPolicy(logData, nowDate = new Date()) {
+  if (!logData) return false;
+  if (APP_STATE.allowHistoryEdit) return false;
+  return !isWithinShiftEditableWindow(logData, nowDate);
+}
+
+function isLogEffectivelyLocked(logData, nowDate = new Date()) {
+  if (!logData) return false;
+  if (APP_STATE.allowHistoryEdit) return false;
+  return !!logData.isLocked || isShiftAutoLockedByPolicy(logData, nowDate);
+}
+
+function canUserUnlockThisLog(logData, nowDate = new Date()) {
+  if (!logData) return false;
+  if (APP_STATE.userProfile?.role === "admin") return true;
+  if (APP_STATE.allowHistoryEdit) return true;
+  return isWithinShiftEditableWindow(logData, nowDate);
+}
+
+function canUserEditThisLog(logData, nowDate = new Date()) {
   if (!logData) return false;
   if (APP_STATE.userProfile?.role === "admin") return true;
 
   if (!APP_STATE.allowHistoryEdit) {
-    const today = getTodayStr();
-    const isPastDate = logData.date && logData.date < today;
-    const isLocked = !!logData.isLocked;
-    if (isPastDate || isLocked) {
+    if (!isWithinShiftEditableWindow(logData, nowDate)) {
+      return false;
+    }
+    if (logData.isLocked) {
       return false;
     }
   }
@@ -1455,15 +1501,37 @@ async function loadShiftLog(dateStr, shiftType, requestEdit) {
       };
     }
 
+    const nowDate = new Date();
+    const shouldAutoLock = !APP_STATE.allowHistoryEdit && isShiftAutoLockedByPolicy(APP_STATE.currentLogData, nowDate);
+    if (shouldAutoLock && !APP_STATE.currentLogData.isLocked) {
+      APP_STATE.currentLogData.isLocked = true;
+      APP_STATE.currentLogData.autoLockedAt = nowDate.toLocaleString("zh-TW");
+      if (docSnap.exists && APP_STATE.userProfile?.role && APP_STATE.userProfile.role !== "supervisor") {
+        try {
+          await db.collection("duty_logs").doc(docId).set({
+            isLocked: true,
+            autoLockedAt: APP_STATE.currentLogData.autoLockedAt
+          }, { merge: true });
+        } catch (_) {}
+      }
+    }
+
     let finalEdit = false;
     if (requestEdit) {
-      if (canUserEditThisLog(APP_STATE.currentLogData)) {
+      if (canUserEditThisLog(APP_STATE.currentLogData, nowDate)) {
         finalEdit = true;
       } else {
         finalEdit = false;
-        await writeAuditLog("LOG", "嘗試修改受保護歷史日誌遭攔截", docId, "測試模式已關閉，一般人員僅能唯讀檢視", { resultStatus: "DENIED" });
+        const reasonText = shouldAutoLock
+          ? "已超過交班時間 30 分鐘，系統自動封存鎖定"
+          : "本班別已封存鎖定且已過交班時間";
+        await writeAuditLog("LOG", "嘗試修改受保護歷史日誌遭攔截", docId, reasonText, { resultStatus: "DENIED" });
         hideLoader();
-        alert("此班別為歷史或已封存班別，目前系統已關閉歷史修改（測試模式關閉），僅提供唯讀檢視與匯出；如需修改請聯繫系統管理員。");
+        alert(
+          shouldAutoLock
+            ? "此班別已超過交班時間 30 分鐘，系統已自動封存鎖定，僅提供唯讀檢視與匯出；如需修改請聯繫系統管理員。"
+            : "此班別已封存鎖定且已過交班時間，無法解除鎖定或編輯；如需修改請聯繫系統管理員。"
+        );
       }
     }
 
@@ -1617,7 +1685,20 @@ function renderLogEditorUI(enableEdit) {
     saveOptBar.classList.add("flex");
     document.getElementById("btn-save-log").classList.remove("hidden");
     document.getElementById("chk-update-staff-name").checked = false;
-    document.getElementById("chk-lock-shift-log").checked = !!data.isLocked;
+    const lockChk = document.getElementById("chk-lock-shift-log");
+    const lockLbl = lockChk?.closest("label");
+    const canUnlock = canUserUnlockThisLog(data);
+    const isAutoLocked = isShiftAutoLockedByPolicy(data);
+    if (lockChk) {
+      lockChk.checked = !!(data.isLocked || isAutoLocked);
+      lockChk.disabled = !!data.isLocked && !canUnlock;
+      if (lockLbl) {
+        lockLbl.title = canUnlock
+          ? "值班期間內可勾選封存，也可取消勾選並儲存以解除鎖定"
+          : "已超過交班時間 30 分鐘，不可解除封存鎖定（僅管理員可處理）";
+        lockLbl.classList.toggle("opacity-60", lockChk.disabled);
+      }
+    }
     document.querySelectorAll(".edit-only-btn").forEach(el => el.classList.remove("hidden"));
     updateAiKeyBadgeStatus();
   } else {
@@ -3257,7 +3338,17 @@ async function saveDutyLog() {
   const docId = getShiftDocId(data.date, data.shift);
 
   const shouldUpdateStaff = !!document.getElementById("chk-update-staff-name")?.checked;
-  const shouldLockLog = !!document.getElementById("chk-lock-shift-log")?.checked;
+  let shouldLockLog = !!document.getElementById("chk-lock-shift-log")?.checked;
+  const nowDate = new Date();
+  const isAutoLocked = isShiftAutoLockedByPolicy(data, nowDate);
+
+  if (data.isLocked && !shouldLockLog && !canUserUnlockThisLog(data, nowDate)) {
+    alert("已超過交班時間 30 分鐘，一般人員不可解除「封存鎖定本班」，將維持封存狀態儲存。");
+    shouldLockLog = true;
+  }
+  if (isAutoLocked && !shouldLockLog && APP_STATE.userProfile?.role !== "admin") {
+    shouldLockLog = true;
+  }
 
   showLoader("正在儲存值班日誌並同步監造回報...");
   try {
@@ -4763,17 +4854,66 @@ async function adminSaveShiftStaffName() {
   }
 }
 
+async function autoLockExpiredShiftsOnPolicyOff() {
+  const nowDate = new Date();
+  const candidateDateStrs = Array.from(new Set([
+    getTodayStr(),
+    getDaysAgoStr(1),
+    getDaysAgoStr(2)
+  ]));
+  const docIds = [];
+  candidateDateStrs.forEach(dStr => {
+    ["D", "N"].forEach(code => {
+      const shiftType = code === "D" ? "日班" : "夜班";
+      const bounds = getShiftWindowBoundsMs(dStr, shiftType, nowDate);
+      if (bounds && nowDate.getTime() > bounds.lockAtMs) {
+        docIds.push(`${dStr}_${code}`);
+      }
+    });
+  });
+
+  let lockedCount = 0;
+  for (const docId of docIds) {
+    try {
+      const ref = db.collection("duty_logs").doc(docId);
+      const snap = await ref.get();
+      if (snap.exists && snap.data().isLocked !== true) {
+        await ref.set({
+          isLocked: true,
+          autoLockedAt: nowDate.toLocaleString("zh-TW")
+        }, { merge: true });
+        lockedCount++;
+      }
+    } catch (_) {}
+  }
+  return lockedCount;
+}
+
 async function updateHistoryEditSetting() {
   const checked = document.getElementById("toggle-allow-history-edit").checked;
   await db.collection("settings").doc("global").set({ allowHistoryEdit: checked }, { merge: true });
   APP_STATE.allowHistoryEdit = checked;
+
+  let autoLockedCount = 0;
+  if (!checked) {
+    autoLockedCount = await autoLockExpiredShiftsOnPolicyOff();
+  }
+
   await writeAuditLog(
     "EXPORT_ADMIN",
     "切換歷史日誌修改權限",
     "settings/global",
-    `測試階段開放修改歷史日誌：${checked ? "開啟" : "關閉（正式保護）"}`
+    `測試階段開放修改歷史日誌：${checked ? "開啟" : "關閉（正式保護，交班30分鐘後自動封存）"}${!checked ? `；自動封存 ${autoLockedCount} 筆` : ""}`
   );
+
   if (APP_STATE.currentLogData) {
+    const nowDate = new Date();
+    if (!checked && isShiftAutoLockedByPolicy(APP_STATE.currentLogData, nowDate)) {
+      APP_STATE.currentLogData.isLocked = true;
+      if (APP_STATE.userProfile?.role !== "admin") {
+        APP_STATE.isEditMode = false;
+      }
+    }
     renderLogEditorUI(APP_STATE.isEditMode);
   }
 }
